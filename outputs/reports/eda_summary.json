@@ -1,0 +1,373 @@
+{
+  "integrity": {
+    "n_rows": 581012,
+    "n_cols": 55,
+    "missing_values_total": 0,
+    "exact_duplicate_rows": 0,
+    "wilderness_onehot_all_valid": true,
+    "soil_onehot_all_valid": true,
+    "aspect_out_of_0_360": 0,
+    "aspect_eq_360_count": 51,
+    "aspect_eq_0_count": 4914,
+    "slope_out_of_0_90": 0,
+    "neg_horiz_hydrology": 0,
+    "neg_vert_hydrology": 55143,
+    "hillshade_3pm_zero_count": 1338,
+    "soil_type_min_count": 3,
+    "soil_type_min_col": "Soil_Type15",
+    "first_15120_class_counts": {
+      "1": 2160,
+      "2": 2160,
+      "3": 2160,
+      "4": 2160,
+      "5": 2160,
+      "6": 2160,
+      "7": 2160
+    },
+    "remaining_class_counts": {
+      "1": 209680,
+      "2": 281141,
+      "3": 33594,
+      "4": 587,
+      "5": 7333,
+      "6": 15207,
+      "7": 18350
+    }
+  },
+  "class_distribution": [
+    {
+      "cover_type": 1,
+      "name": "Spruce/Fir",
+      "count": 211840,
+      "pct": 36.46052060886866
+    },
+    {
+      "cover_type": 2,
+      "name": "Lodgepole Pine",
+      "count": 283301,
+      "pct": 48.75992234239568
+    },
+    {
+      "cover_type": 3,
+      "name": "Ponderosa Pine",
+      "count": 35754,
+      "pct": 6.153745533655071
+    },
+    {
+      "cover_type": 4,
+      "name": "Cottonwood/Willow",
+      "count": 2747,
+      "pct": 0.4727957426008413
+    },
+    {
+      "cover_type": 5,
+      "name": "Aspen",
+      "count": 9493,
+      "pct": 1.6338733107061472
+    },
+    {
+      "cover_type": 6,
+      "name": "Douglas-fir",
+      "count": 17367,
+      "pct": 2.989094889606411
+    },
+    {
+      "cover_type": 7,
+      "name": "Krummholz",
+      "count": 20510,
+      "pct": 3.530047572167184
+    }
+  ],
+  "quantitative_stats": [
+    {
+      "feature": "Elevation",
+      "mean": 2959.365300544567,
+      "std": 279.98473425063816,
+      "min": 1859.0,
+      "q25": 2809.0,
+      "median": 2996.0,
+      "q75": 3163.0,
+      "max": 3858.0,
+      "skew": -0.8175958182693059,
+      "zero_pct": 0.0,
+      "iqr_outlier_pct": 2.67963484403076
+    },
+    {
+      "feature": "Aspect",
+      "mean": 155.65680743254873,
+      "std": 111.91372100329545,
+      "min": 0.0,
+      "q25": 58.0,
+      "median": 127.0,
+      "q75": 260.0,
+      "max": 360.0,
+      "skew": 0.4026283207718129,
+      "zero_pct": 0.8457656640482468,
+      "iqr_outlier_pct": 0.0
+    },
+    {
+      "feature": "Slope",
+      "mean": 14.103703537964792,
+      "std": 7.488241814480137,
+      "min": 0.0,
+      "q25": 9.0,
+      "median": 13.0,
+      "q75": 18.0,
+      "max": 66.0,
+      "skew": 0.7892725471932496,
+      "zero_pct": 0.11290644599423075,
+      "iqr_outlier_pct": 2.6360901323896924
+    },
+    {
+      "feature": "Horizontal_Distance_To_Hydrology",
+      "mean": 269.42821662891646,
+      "std": 212.54935559508107,
+      "min": 0.0,
+      "q25": 108.0,
+      "median": 218.0,
+      "q75": 384.0,
+      "max": 1397.0,
+      "skew": 1.140437391927878,
+      "zero_pct": 4.234508065237895,
+      "iqr_outlier_pct": 2.5054559974664894
+    },
+    {
+      "feature": "Vertical_Distance_To_Hydrology",
+      "mean": 46.418855376481034,
+      "std": 58.295231626887244,
+      "min": -173.0,
+      "q25": 7.0,
+      "median": 30.0,
+      "q75": 69.0,
+      "max": 601.0,
+      "skew": 1.790249745948561,
+      "zero_pct": 6.6547678877544705,
+      "iqr_outlier_pct": 5.4152065706043935
+    },
+    {
+      "feature": "Horizontal_Distance_To_Roadways",
+      "mean": 2350.1466114297123,
+      "std": 1559.2548698976088,
+      "min": 0.0,
+      "q25": 1106.0,
+      "median": 1997.0,
+      "q75": 3328.0,
+      "max": 7117.0,
+      "skew": 0.7136788231003839,
+      "zero_pct": 0.02134207210866557,
+      "iqr_outlier_pct": 0.1151439212959457
+    },
+    {
+      "feature": "Hillshade_9am",
+      "mean": 212.14604861861716,
+      "std": 26.76988880528213,
+      "min": 0.0,
+      "q25": 198.0,
+      "median": 218.0,
+      "q75": 231.0,
+      "max": 254.0,
+      "skew": -1.18114666250383,
+      "zero_pct": 0.0022374753017149387,
+      "iqr_outlier_pct": 3.000454379599733
+    },
+    {
+      "feature": "Hillshade_Noon",
+      "mean": 223.31871630878535,
+      "std": 19.768697153666416,
+      "min": 0.0,
+      "q25": 213.0,
+      "median": 226.0,
+      "q75": 237.0,
+      "max": 254.0,
+      "skew": -1.0630562571520121,
+      "zero_pct": 0.000860567423736515,
+      "iqr_outlier_pct": 2.6973625329597324
+    },
+    {
+      "feature": "Hillshade_3pm",
+      "mean": 142.52826275533036,
+      "std": 38.274529231410625,
+      "min": 0.0,
+      "q25": 119.0,
+      "median": 143.0,
+      "q75": 168.0,
+      "max": 254.0,
+      "skew": -0.27705319729498584,
+      "zero_pct": 0.2302878425918914,
+      "iqr_outlier_pct": 1.3479928125408769
+    },
+    {
+      "feature": "Horizontal_Distance_To_Fire_Points",
+      "mean": 1980.2912263430014,
+      "std": 1324.1952097801095,
+      "min": 0.0,
+      "q25": 1024.0,
+      "median": 1710.0,
+      "q75": 2550.0,
+      "max": 7173.0,
+      "skew": 1.2886440765980092,
+      "zero_pct": 0.008777787722112452,
+      "iqr_outlier_pct": 5.362539844271719
+    }
+  ],
+  "strong_correlations_abs_ge_0_30": [
+    {
+      "f1": "Hillshade_9am",
+      "f2": "Hillshade_3pm",
+      "r": -0.7803
+    },
+    {
+      "f1": "Aspect",
+      "f2": "Hillshade_3pm",
+      "r": 0.6469
+    },
+    {
+      "f1": "Horizontal_Distance_To_Hydrology",
+      "f2": "Vertical_Distance_To_Hydrology",
+      "r": 0.6062
+    },
+    {
+      "f1": "Hillshade_Noon",
+      "f2": "Hillshade_3pm",
+      "r": 0.5943
+    },
+    {
+      "f1": "Aspect",
+      "f2": "Hillshade_9am",
+      "r": -0.5793
+    },
+    {
+      "f1": "Slope",
+      "f2": "Hillshade_Noon",
+      "r": -0.5269
+    },
+    {
+      "f1": "Elevation",
+      "f2": "Horizontal_Distance_To_Roadways",
+      "r": 0.3656
+    },
+    {
+      "f1": "Aspect",
+      "f2": "Hillshade_Noon",
+      "r": 0.3361
+    },
+    {
+      "f1": "Horizontal_Distance_To_Roadways",
+      "f2": "Horizontal_Distance_To_Fire_Points",
+      "r": 0.3316
+    },
+    {
+      "f1": "Slope",
+      "f2": "Hillshade_9am",
+      "r": -0.3272
+    },
+    {
+      "f1": "Elevation",
+      "f2": "Horizontal_Distance_To_Hydrology",
+      "r": 0.3062
+    }
+  ],
+  "wilderness_cover_pct": {
+    "Cache la Poudre": {
+      "Spruce/Fir": 0.0,
+      "Lodgepole Pine": 8.19,
+      "Ponderosa Pine": 58.03,
+      "Cottonwood/Willow": 7.43,
+      "Aspen": 0.0,
+      "Douglas-fir": 26.35,
+      "Krummholz": 0.0
+    },
+    "Comanche Peak": {
+      "Spruce/Fir": 34.55,
+      "Lodgepole Pine": 49.37,
+      "Ponderosa Pine": 5.64,
+      "Cottonwood/Willow": 0.0,
+      "Aspen": 2.25,
+      "Douglas-fir": 3.01,
+      "Krummholz": 5.17
+    },
+    "Neota": {
+      "Spruce/Fir": 62.22,
+      "Lodgepole Pine": 30.07,
+      "Ponderosa Pine": 0.0,
+      "Cottonwood/Willow": 0.0,
+      "Aspen": 0.0,
+      "Douglas-fir": 0.0,
+      "Krummholz": 7.71
+    },
+    "Rawah": {
+      "Spruce/Fir": 40.54,
+      "Lodgepole Pine": 56.06,
+      "Ponderosa Pine": 0.0,
+      "Cottonwood/Willow": 0.0,
+      "Aspen": 1.45,
+      "Douglas-fir": 0.0,
+      "Krummholz": 1.96
+    }
+  },
+  "climatic_cover_pct": {
+    "Alpine": {
+      "Spruce/Fir": 55.35,
+      "Lodgepole Pine": 3.67,
+      "Ponderosa Pine": 0.0,
+      "Cottonwood/Willow": 0.0,
+      "Aspen": 0.0,
+      "Douglas-fir": 0.0,
+      "Krummholz": 40.98
+    },
+    "Lower montane": {
+      "Spruce/Fir": 0.51,
+      "Lodgepole Pine": 17.26,
+      "Ponderosa Pine": 61.1,
+      "Cottonwood/Willow": 5.14,
+      "Aspen": 2.36,
+      "Douglas-fir": 13.41,
+      "Krummholz": 0.22
+    },
+    "Montane": {
+      "Spruce/Fir": 7.22,
+      "Lodgepole Pine": 65.61,
+      "Ponderosa Pine": 13.81,
+      "Cottonwood/Willow": 0.28,
+      "Aspen": 2.41,
+      "Douglas-fir": 10.67,
+      "Krummholz": 0.01
+    },
+    "Montane & subalpine": {
+      "Spruce/Fir": 11.27,
+      "Lodgepole Pine": 53.38,
+      "Ponderosa Pine": 7.78,
+      "Cottonwood/Willow": 5.96,
+      "Aspen": 9.86,
+      "Douglas-fir": 11.76,
+      "Krummholz": 0.0
+    },
+    "Montane dry": {
+      "Spruce/Fir": 15.14,
+      "Lodgepole Pine": 84.86,
+      "Ponderosa Pine": 0.0,
+      "Cottonwood/Willow": 0.0,
+      "Aspen": 0.0,
+      "Douglas-fir": 0.0,
+      "Krummholz": 0.0
+    },
+    "Montane dry & montane": {
+      "Spruce/Fir": 0.0,
+      "Lodgepole Pine": 0.0,
+      "Ponderosa Pine": 19.27,
+      "Cottonwood/Willow": 25.75,
+      "Aspen": 0.0,
+      "Douglas-fir": 54.98,
+      "Krummholz": 0.0
+    },
+    "Subalpine": {
+      "Spruce/Fir": 45.17,
+      "Lodgepole Pine": 52.14,
+      "Ponderosa Pine": 0.03,
+      "Cottonwood/Willow": 0.0,
+      "Aspen": 1.39,
+      "Douglas-fir": 0.31,
+      "Krummholz": 0.96
+    }
+  }
+}

@@ -1,0 +1,47 @@
+{
+  "best_ensemble": "Ensemble_Stacking_LogReg",
+  "soft_vote_weights": {
+    "LightGBM_Eng74": 0.0,
+    "XGBoost_Eng74": 1.0,
+    "HistGB_Eng74": 0.0,
+    "RandomForest_Eng74": 0.0,
+    "ExtraTrees_Eng74": 0.0
+  },
+  "postprocessing": {
+    "temperature": 1.025,
+    "raw_ensemble_test": {
+      "accuracy": 0.9729782449054526,
+      "balanced_accuracy": 0.9477979185650482,
+      "macro_f1": 0.9501568845569583,
+      "weighted_f1": 0.972958768455188,
+      "log_loss": 0.07016717783869476,
+      "ece": 0.0024145139917821612
+    },
+    "temp_scaled_test": {
+      "accuracy": 0.9729782449054526,
+      "balanced_accuracy": 0.9477979185650482,
+      "macro_f1": 0.9501568845569583,
+      "weighted_f1": 0.972958768455188,
+      "log_loss": 0.07010638588063775,
+      "ece": 0.0016131843176072347
+    },
+    "threshold_tuned_test": {
+      "accuracy": 0.9727487607857537,
+      "balanced_accuracy": 0.9424902119974272,
+      "macro_f1": 0.9492647355949867,
+      "weighted_f1": 0.9726945507539124,
+      "log_loss": 0.07010638588063775,
+      "ece": 0.0016131843176072347
+    },
+    "class_multipliers": {
+      "Spruce/Fir": 0.8238,
+      "Lodgepole Pine": 1.1197,
+      "Ponderosa Pine": 1.522,
+      "Cottonwood/Willow": 0.9373,
+      "Aspen": 0.8895,
+      "Douglas-fir": 0.9604,
+      "Krummholz": 0.8895
+    }
+  },
+  "total_runtime_seconds": 2625.57
+}
