@@ -1,0 +1,33 @@
+{
+  "DecisionTree": {
+    "max_depth": null,
+    "min_samples_leaf": 1
+  },
+  "Bagging": {
+    "min_samples_leaf": 1
+  },
+  "RandomForest": {
+    "max_features": 0.3,
+    "min_samples_leaf": 1
+  },
+  "ExtraTrees": {
+    "max_features": 0.3,
+    "min_samples_leaf": 1
+  },
+  "AdaBoost": {
+    "max_depth": 20,
+    "learning_rate": 0.5
+  },
+  "LightGBM": {
+    "learning_rate": 0.05,
+    "num_leaves": 255
+  },
+  "XGBoost": {
+    "learning_rate": 0.08,
+    "max_depth": 9
+  },
+  "HistGB": {
+    "learning_rate": 0.05,
+    "l2_regularization": 1.0
+  }
+}

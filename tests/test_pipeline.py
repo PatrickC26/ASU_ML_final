@@ -4,6 +4,8 @@ import numpy as np
 import pandas as pd
 
 from src.config import FEATURE_COLS, SOIL_COLS, TARGET_COL, WILDERNESS_COLS
+from src.analysis import bootstrap_intervals
+from src.models import SEARCH_SPACE
 from src.postprocessing import (
     ClassThresholdOptimizer,
     TemperatureScaler,
@@ -92,3 +94,21 @@ def test_temperature_scaler_and_threshold_optimizer():
     preds = opt.predict(probs_cal)
     assert preds.shape == (n,)
     assert evaluate_probs(probs_cal, y, preds=preds)["macro_f1"] >= evaluate_probs(probs_cal, y)["macro_f1"]
+
+
+def test_bootstrap_intervals_bracket_point_estimate():
+    rng = np.random.default_rng(0)
+    y = rng.integers(0, 7, size=2000)
+    good = np.where(rng.random(2000) < 0.9, y, rng.integers(0, 7, size=2000))
+    out = bootstrap_intervals(y, {"good": good, "same": good.copy()}, reference="good", n_boot=300)
+    row = out.set_index("model").loc["same"]
+    assert row["accuracy_lo"] <= row["accuracy"] <= row["accuracy_hi"]
+    assert row["macro_f1_lo"] <= row["macro_f1"] <= row["macro_f1_hi"]
+    assert row["macro_f1_diff_lo"] == row["macro_f1_diff_hi"] == 0.0
+
+
+def test_bagging_uses_all_features_unlike_random_forest():
+    bag = SEARCH_SPACE["Bagging"][0](min_samples_leaf=1)
+    forest = SEARCH_SPACE["RandomForest"][0](max_features="sqrt", min_samples_leaf=1)
+    assert bag.estimator.max_features is None and bag.max_features == 1.0
+    assert forest.max_features == "sqrt"

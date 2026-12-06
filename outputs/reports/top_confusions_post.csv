@@ -1,11 +1,11 @@
 true_class,pred_class,count,pct_of_true_class
-Spruce/Fir,Lodgepole Pine,920,2.895266868076536
-Lodgepole Pine,Spruce/Fir,626,1.473114484056948
-Aspen,Lodgepole Pine,132,9.269662921348315
-Douglas-fir,Ponderosa Pine,117,4.491362763915547
-Krummholz,Spruce/Fir,76,2.4699382515437116
-Spruce/Fir,Krummholz,74,0.23288016112789525
-Ponderosa Pine,Douglas-fir,54,1.006899123624837
-Lodgepole Pine,Aspen,53,0.12472055535945406
-Ponderosa Pine,Lodgepole Pine,48,0.8950214432220773
-Lodgepole Pine,Ponderosa Pine,46,0.10824802917990353
+Lodgepole Pine,Spruce/Fir,803,1.8896340745970113
+Spruce/Fir,Lodgepole Pine,602,1.8945115810674724
+Aspen,Lodgepole Pine,84,5.8988764044943816
+Douglas-fir,Ponderosa Pine,79,3.032629558541267
+Spruce/Fir,Krummholz,72,0.22658610271903326
+Lodgepole Pine,Aspen,68,0.1600188257442052
+Krummholz,Spruce/Fir,64,2.0799480012999676
+Ponderosa Pine,Douglas-fir,58,1.0814842438933432
+Ponderosa Pine,Lodgepole Pine,45,0.8390826030206973
+Lodgepole Pine,Ponderosa Pine,45,0.10589481115425345

@@ -1,47 +1,49 @@
 {
   "best_ensemble": "Ensemble_Stacking_LogReg",
+  "n_jobs": 16,
+  "sample": null,
   "soft_vote_weights": {
-    "LightGBM_Eng74": 0.0,
-    "XGBoost_Eng74": 1.0,
-    "HistGB_Eng74": 0.0,
-    "RandomForest_Eng74": 0.0,
-    "ExtraTrees_Eng74": 0.0
+    "LightGBM": 0.4475,
+    "XGBoost": 0.0,
+    "HistGB": 0.4953,
+    "RandomForest": 0.0,
+    "ExtraTrees": 0.0572
   },
   "postprocessing": {
-    "temperature": 1.025,
+    "temperature": 1.029,
     "raw_ensemble_test": {
-      "accuracy": 0.9729782449054526,
-      "balanced_accuracy": 0.9477979185650482,
-      "macro_f1": 0.9501568845569583,
-      "weighted_f1": 0.972958768455188,
-      "log_loss": 0.07016717783869476,
-      "ece": 0.0024145139917821612
+      "accuracy": 0.975651734899945,
+      "balanced_accuracy": 0.9537208960354592,
+      "macro_f1": 0.9559392474267855,
+      "weighted_f1": 0.9756370676451628,
+      "log_loss": 0.06116945296525955,
+      "ece": 0.002684393380954103
     },
     "temp_scaled_test": {
-      "accuracy": 0.9729782449054526,
-      "balanced_accuracy": 0.9477979185650482,
-      "macro_f1": 0.9501568845569583,
-      "weighted_f1": 0.972958768455188,
-      "log_loss": 0.07010638588063775,
-      "ece": 0.0016131843176072347
+      "accuracy": 0.975651734899945,
+      "balanced_accuracy": 0.9537208960354592,
+      "macro_f1": 0.9559392474267855,
+      "weighted_f1": 0.9756370676451628,
+      "log_loss": 0.061121392995119095,
+      "ece": 0.0028376047663105147
     },
     "threshold_tuned_test": {
-      "accuracy": 0.9727487607857537,
-      "balanced_accuracy": 0.9424902119974272,
-      "macro_f1": 0.9492647355949867,
-      "weighted_f1": 0.9726945507539124,
-      "log_loss": 0.07010638588063775,
-      "ece": 0.0016131843176072347
+      "accuracy": 0.9755714154580503,
+      "balanced_accuracy": 0.955592097913854,
+      "macro_f1": 0.9561386196996988,
+      "weighted_f1": 0.9755676929110794,
+      "log_loss": 0.061121392995119095,
+      "ece": 0.0028376047663105147
     },
     "class_multipliers": {
-      "Spruce/Fir": 0.8238,
-      "Lodgepole Pine": 1.1197,
-      "Ponderosa Pine": 1.522,
-      "Cottonwood/Willow": 0.9373,
-      "Aspen": 0.8895,
-      "Douglas-fir": 0.9604,
-      "Krummholz": 0.8895
+      "Spruce/Fir": 0.9257,
+      "Lodgepole Pine": 0.7353,
+      "Ponderosa Pine": 1.1372,
+      "Cottonwood/Willow": 1.1372,
+      "Aspen": 0.794,
+      "Douglas-fir": 1.1372,
+      "Krummholz": 1.2582
     }
   },
-  "total_runtime_seconds": 2625.57
+  "total_runtime_seconds": 9029.96
 }
