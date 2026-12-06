@@ -75,8 +75,8 @@ uv run python -m src.spatial               # 4. spatial holdout; needs step 3
 
 Options:
 
-- `--sample 20000` (steps 3 and 4): quick check on a subsample. Set `COVTYPE_OUTPUT_DIR=/some/folder` as well so real results are not overwritten.
-- `--resume` (step 3): reuse finished models from `outputs/models/`. Do not use it after changing model code or data, and note that timings then come from the earlier run.
+- `--sample 20000` (steps 3 and 4): quick check on a subsample. Results go to `outputs/sample_20000/`, so the full-data results are never overwritten.
+- `--resume` (step 3): reuse finished models from `outputs/models/`. A saved model is refitted automatically when its search grid, the feature columns, `COVTYPE_N_JOBS` or the model/preprocessing code has changed. Timings of reused models come from the earlier run.
 - `COVTYPE_N_JOBS` (default 16): CPU threads given to every model.
 
 ## Experimental design
@@ -86,6 +86,7 @@ Options:
 - Hyperparameters are chosen by **validation macro-F1** from the small grids in `src/models.py`. All trials are saved to `tuning_results.csv`.
 - LightGBM, XGBoost and HistGB early-stop on an internal 10% of the training data. They therefore fit on 90% of it, while the other methods use all of it.
 - Ensemble weights, temperature and class multipliers are fit on validation data. Test data is only used for reporting.
+- The weighted soft vote and the stacking model are scored on validation out-of-fold (5 folds), so the best ensemble is picked on rows its combiner was not fitted on.
 - 95% intervals come from 2,000 bootstrap resamples of the test set.
 
 ### Reading the computation results

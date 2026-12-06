@@ -90,3 +90,16 @@ def ensure_output_dirs() -> None:
     """Create output subdirectories if they do not exist."""
     for d in (OUTPUT_DIR, FIGURES_DIR, MODELS_DIR, REPORTS_DIR):
         d.mkdir(parents=True, exist_ok=True)
+
+
+def run_output_dirs(sample: int | None) -> tuple[Path, Path]:
+    """(figures, reports) for a run. Subsample runs get their own folder so they never
+    overwrite the full-data results in outputs/figures and outputs/reports."""
+    ensure_output_dirs()
+    if not sample:
+        return FIGURES_DIR, REPORTS_DIR
+    base = OUTPUT_DIR / f"sample_{sample}"
+    figures, reports = base / "figures", base / "reports"
+    for d in (figures, reports):
+        d.mkdir(parents=True, exist_ok=True)
+    return figures, reports
