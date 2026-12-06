@@ -1,28 +1,132 @@
 # Forest Cover Classification with Ensemble Learning (UCI Covertype)
 
-End-to-end machine learning pipeline on the **UCI Forest Covertype** dataset ($N = 581{,}012$ 30m $\times$ 30m forest cells, 54 raw cartographic features, 7 cover types), covering exploratory data analysis (EDA), domain-informed preprocessing, heterogeneous ensemble learning, and post-processing.
+RAS 585 Machine Learning and Artificial Intelligence, Final Project, Team 1.
 
-## Project Structure
+**Task.** Predict the forest cover type (7 classes) of a 30 m × 30 m cell in the Roosevelt National Forest from 54 cartographic features.
 
-- [src/config.py](src/config.py) — Schema, USFS ELU soil taxonomic codes, and paths
-- [src/data_utils.py](src/data_utils.py) — Memory-efficient dataset loading and one-hot decoding
-- [src/eda.py](src/eda.py) — Integrity checks, ordering artifact detection, distributions, correlations, and ecological cross-tabs
-- [src/preprocessing.py](src/preprocessing.py) — Stratified 70/15/15 splitting, 20 domain-engineered features (`CovertypeFeatureEngineer`), and `PowerTransformer` + `StandardScaler` linear pipeline
-- [src/postprocessing.py](src/postprocessing.py) — Temperature scaling, per-class multiplier tuning, ECE/reliability analysis, selective prediction curves, and error analysis
-- [src/train_and_evaluate.py](src/train_and_evaluate.py) — Full baseline, boosting/bagging, stacking meta-learner, and post-processing experiment runner
-- [tests/test_pipeline.py](tests/test_pipeline.py) — Unit tests for preprocessing and post-processing components
+**Main investigation.** Compare bagging, random forests, AdaBoost and gradient boosting on predictive performance, computation and feature importance.
 
-## How to Run
+| Role | Models |
+|---|---|
+| Assigned methods | Bagging, Random Forest, AdaBoost, Gradient Boosting (LightGBM, XGBoost, scikit-learn HistGB) |
+| Baselines | Logistic regression, single decision tree |
+| Secondary | Extra Trees, soft voting, stacking, calibration, threshold tuning, selective prediction |
+
+## Software
+
+- Python 3.12
+- [uv](https://docs.astral.sh/uv/) for environments and dependencies
+- Libraries are declared in [pyproject.toml](pyproject.toml) and pinned in [uv.lock](uv.lock). [requirements.txt](requirements.txt) is exported from the lock file.
 
 ```bash
-# Run unit tests
-pytest -v tests/test_pipeline.py
-
-# Run Exploratory Data Analysis
-python3 -m src.eda
-
-# Run Full Training, Ensembling, and Post-Processing Pipeline
-python3 -m src.train_and_evaluate
+uv sync                      # create .venv with the pinned versions
 ```
 
-Generated tables and figures are written to `outputs/reports/` and `outputs/figures/`.
+Without uv:
+
+```bash
+python3.12 -m venv .venv && . .venv/bin/activate && pip install -r requirements.txt
+```
+
+After changing dependencies, regenerate the export:
+
+```bash
+uv lock && uv export --no-hashes --format requirements-txt -o requirements.txt
+```
+
+## Data
+
+- **Source:** UCI Machine Learning Repository, *Covertype*, <https://archive.ics.uci.edu/dataset/31/covertype> (DOI [10.24432/C50K5N](https://doi.org/10.24432/C50K5N)).
+- **Included copy:** `data/covtype.data.gz` (581,012 rows, no header, 54 features plus the label) and `data/covtype.info` (data dictionary). Nothing needs downloading.
+- **To retrieve it again:** download the archive from the page above and copy `covtype.data.gz` and `covtype.info` into `data/`.
+- **Copyright notice** (from `covtype.info`): "Reuse of this database is unlimited with retention of copyright notice for Jock A. Blackard and Colorado State University."
+
+## File organization
+
+```
+data/                       dataset and data dictionary
+docs/                       project guideline; report and slides go here
+src/
+  __init__.py               shared CPU thread budget
+  config.py                 schema, soil codes, paths
+  data_utils.py             data loading and one-hot decoding
+  eda.py                    integrity checks and exploratory figures
+  preprocessing.py          stratified split, feature engineering, linear-model scaling
+  models.py                 model definitions and hyperparameter grids
+  train_and_evaluate.py     main experiment
+  analysis.py               feature importance, ensemble-size curves, bootstrap, plots
+  spatial.py                leave-one-wilderness-area-out experiment
+  postprocessing.py         metrics, calibration, thresholds, error analysis
+tests/test_pipeline.py      unit tests
+outputs/figures, reports    generated figures and tables
+outputs/models              per-model checkpoints (not committed)
+```
+
+## Execution order
+
+Run from the repository root.
+
+```bash
+uv run pytest                              # 1. unit tests (seconds)
+uv run python -m src.eda                   # 2. exploratory analysis (about a minute)
+uv run python -m src.train_and_evaluate    # 3. tuning, evaluation, figures (hours)
+uv run python -m src.spatial               # 4. spatial holdout; needs step 3
+```
+
+Options:
+
+- `--sample 20000` (steps 3 and 4): quick check on a subsample. Set `COVTYPE_OUTPUT_DIR=/some/folder` as well so real results are not overwritten.
+- `--resume` (step 3): reuse finished models from `outputs/models/`. Do not use it after changing model code or data, and note that timings then come from the earlier run.
+- `COVTYPE_N_JOBS` (default 16): CPU threads given to every model.
+
+## Experimental design
+
+- Stratified 70 / 15 / 15 train / validation / test split, seed 42.
+- Learned preprocessing is fit on training data only.
+- Hyperparameters are chosen by **validation macro-F1** from the small grids in `src/models.py`. All trials are saved to `tuning_results.csv`.
+- LightGBM, XGBoost and HistGB early-stop on an internal 10% of the training data. They therefore fit on 90% of it, while the other methods use all of it.
+- Ensemble weights, temperature and class multipliers are fit on validation data. Test data is only used for reporting.
+- 95% intervals come from 2,000 bootstrap resamples of the test set.
+
+### Reading the computation results
+
+- `fit_seconds` is the time for the selected setting only, not the whole search. `predict_seconds` is for the test set.
+- All models get the same thread budget, but AdaBoost and the single tree cannot use more than one thread.
+- Ensemble times include the sum of their members' times.
+- Times depend on the machine and its load.
+
+### Reading the feature importances
+
+- `*_native` columns are each library's own measure (impurity decrease or total split gain). Compare rankings within a method, not values across methods. HistGB has none.
+- `*_permutation` columns are the drop in validation macro-F1 when a feature is shuffled (10,000 rows, 3 repeats). They are comparable across methods, but correlated features (such as elevation and the features derived from it) share credit and can each look less important.
+
+## Outputs
+
+| File (in `outputs/reports/`) | Contents |
+|---|---|
+| `model_comparison.csv` | validation and test metrics, fit and predict time |
+| `tuning_results.csv`, `best_params.json` | hyperparameter search |
+| `bootstrap_intervals.csv` | 95% intervals and paired macro-F1 differences |
+| `feature_importances.csv` | native and permutation importance per method |
+| `ensemble_size_curves.csv` | validation scores against number of trees or rounds |
+| `spatial_holdout.csv` | leave-one-area-out results |
+| `per_class_postprocessing.csv`, `top_confusions_*.csv`, `selective_prediction.csv` | error analysis |
+| `eda_*` | exploratory analysis |
+
+## Limitations of the design
+
+- Neighbouring cells are strongly related, so a random split places near-duplicates of test cells in training. Random-split scores describe filling gaps in a mapped area, not predicting a new area. See the spatial holdout.
+- The spatial holdout has only four areas with very different class mixes, and its settings were chosen on the random split.
+- The hyperparameter grids are small.
+
+## References and acknowledgements
+
+- Blackard, J. A. and Dean, D. J. (1999). Comparative accuracies of artificial neural networks and discriminant analysis in predicting forest cover types from cartographic variables. *Computers and Electronics in Agriculture*, 24(3), 131–151.
+- Breiman, L. (1996). Bagging predictors. *Machine Learning*, 24, 123–140.
+- Breiman, L. (2001). Random forests. *Machine Learning*, 45, 5–32.
+- Freund, Y. and Schapire, R. (1997). A decision-theoretic generalization of on-line learning and an application to boosting. *Journal of Computer and System Sciences*, 55, 119–139.
+- Friedman, J. (2001). Greedy function approximation: a gradient boosting machine. *Annals of Statistics*, 29, 1189–1232.
+- Chen, T. and Guestrin, C. (2016). XGBoost: a scalable tree boosting system. *KDD*.
+- Ke, G. et al. (2017). LightGBM: a highly efficient gradient boosting decision tree. *NeurIPS*.
+- Pedregosa, F. et al. (2011). Scikit-learn: machine learning in Python. *JMLR*, 12, 2825–2830.
+- AI coding assistance (Claude Code) was used for parts of the implementation.

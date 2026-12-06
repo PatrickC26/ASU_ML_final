@@ -1,0 +1,27 @@
+[project]
+name = "covertype-ensembles"
+version = "0.1.0"
+description = "RAS 585 Team 1: forest-cover classification with ensemble learning (UCI Covertype)"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "joblib",
+    "lightgbm",
+    "matplotlib",
+    "numpy",
+    "pandas",
+    "scikit-learn>=1.6",
+    "scipy",
+    "seaborn",
+    "xgboost-cpu",
+]
+
+[dependency-groups]
+dev = ["pytest"]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]

@@ -1,38 +1,45 @@
 """End-to-end training, ensembling, post-processing, and evaluation for UCI Covertype."""
 
+import argparse
 import gc
 import json
 import time
 from pathlib import Path
 
+import joblib
 import matplotlib
+from joblib import parallel_config
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 import seaborn as sns
-from lightgbm import LGBMClassifier, early_stopping as lgb_early_stopping, log_evaluation
 from scipy.optimize import minimize
-from sklearn.ensemble import (
-    ExtraTreesClassifier,
-    HistGradientBoostingClassifier,
-    RandomForestClassifier,
-)
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import confusion_matrix
 from sklearn.model_selection import StratifiedKFold, train_test_split
-from sklearn.tree import DecisionTreeClassifier
-from xgboost import XGBClassifier
 
+from src import N_JOBS
+from src.analysis import (
+    bootstrap_intervals,
+    native_importance,
+    permutation_scores,
+    plot_cost,
+    plot_importance_by_method,
+    plot_size_curves,
+    size_curve,
+)
 from src.config import (
     COVER_TYPE_NAMES,
     FIGURES_DIR,
     MODELS_DIR,
     RANDOM_STATE,
     REPORTS_DIR,
+    TARGET_COL,
     ensure_output_dirs,
 )
 from src.data_utils import load_covertype
+from src.models import SEARCH_SPACE, _lightgbm, fit_model
 from src.postprocessing import (
     ClassThresholdOptimizer,
     TemperatureScaler,
@@ -104,7 +111,7 @@ def plot_model_comparison(results_df: pd.DataFrame, out_path: Path) -> None:
     axes[1].set_yticklabels([])
     axes[2].set_yticklabels([])
 
-    fig.suptitle("Model & Ensemble Comparison on Held-Out Test Set (N = 87,152)", fontsize=13, fontweight="bold")
+    fig.suptitle("Model & Ensemble Comparison on Held-Out Test Set", fontsize=13, fontweight="bold")
     plt.tight_layout()
     fig.savefig(out_path, dpi=150)
     plt.close(fig)
@@ -204,241 +211,139 @@ def plot_selective_prediction(sel_df: pd.DataFrame, out_path: Path) -> None:
     plt.close(fig)
 
 
-def plot_feature_importances(fi_df: pd.DataFrame, out_path: Path) -> None:
-    """Plot top 20 normalized feature importances from LightGBM & ExtraTrees."""
-    top20 = fi_df.head(20).iloc[::-1]
-    fig, ax = plt.subplots(figsize=(9.5, 7))
-    y_pos = np.arange(len(top20))
-    colors = ["#d69e2e" if eng else "#3182ce" for eng in top20["is_engineered"]]
-    ax.barh(y_pos, top20["mean_norm_importance"] * 100.0, color=colors)
-    ax.set_yticks(y_pos)
-    ax.set_yticklabels(top20["feature"], fontsize=9)
-    ax.set_xlabel("Mean Normalized Importance (%)")
-    ax.set_title("Top 20 Features (Blue = Original, Gold = Engineered Domain Feature)", fontweight="bold")
-    ax.grid(axis="x", alpha=0.3)
-    plt.tight_layout()
-    fig.savefig(out_path, dpi=150)
-    plt.close(fig)
+def timed_proba(model, X) -> tuple[np.ndarray, float]:
+    start = time.perf_counter()
+    probs = model.predict_proba(X)
+    return probs.astype(np.float32), time.perf_counter() - start
 
 
-def run_pipeline() -> None:
+def run_family(name: str, data: dict) -> dict:
+    """Tune one method on validation macro-F1, then evaluate and explain the winner."""
+    builder, candidates = SEARCH_SPACE[name]
+    best, search = None, []
+    for params in candidates:
+        model, fit_s, rounds = fit_model(name, builder(**params), data["X_train"], data["y_train"])
+        val_p, _ = timed_proba(model, data["X_val"])
+        m = evaluate_probs(val_p, data["y_val"])
+        search.append({"model": name, "params": json.dumps(params), "val_macro_f1": m["macro_f1"],
+                       "val_accuracy": m["accuracy"], "val_log_loss": m["log_loss"],
+                       "fit_seconds": round(fit_s, 2), "rounds_used": rounds})
+        print(f"   [{name}] {params} -> val macro-F1 {m['macro_f1']:.4f} ({fit_s:.1f}s, rounds={rounds})", flush=True)
+        if best is None or m["macro_f1"] > best["score"]:
+            best = {"score": m["macro_f1"], "model": model, "params": params, "val_p": val_p,
+                    "fit_seconds": fit_s, "rounds": rounds}
+        del model
+        gc.collect()
+
+    model = best.pop("model")
+    best["test_p"], best["predict_seconds"] = timed_proba(model, data["X_test"])
+    best["search"] = search
+    best["native"] = native_importance(name, model)
+    best["curve"] = size_curve(name, model, data["X_val"], data["y_val"])
+    best["permutation"] = permutation_scores(model, data["X_val"], data["y_val"])
+    return best
+
+
+def run_pipeline(sample: int | None = None, resume: bool = False) -> None:
     ensure_output_dirs()
     t0 = time.time()
 
     print("1) Loading dataset & creating stratified splits (70% train / 15% val / 15% test)...")
     df = load_covertype()
+    if sample:
+        df, _ = train_test_split(df, train_size=sample, stratify=df[TARGET_COL], random_state=RANDOM_STATE)
     X_train_raw, X_val_raw, X_test_raw, y_train, y_val, y_test = make_stratified_splits(
         df, val_size=0.15, test_size=0.15, random_state=RANDOM_STATE
     )
     del df
     gc.collect()
-
     print(f"   Split sizes -> Train: {len(X_train_raw):,}, Val: {len(X_val_raw):,}, Test: {len(X_test_raw):,}")
 
-    # Feature engineering (leakage-free: deterministic row transforms + zero-variance check on train)
-    fe = CovertypeFeatureEngineer(drop_zero_variance=False)
-    X_train_eng = fe.fit_transform(X_train_raw)
-    X_val_eng = fe.transform(X_val_raw)
-    X_test_eng = fe.transform(X_test_raw)
-    eng_cols = X_train_eng.columns.tolist()
-    orig_cols = set(X_train_raw.columns.tolist())
+    fe = CovertypeFeatureEngineer()
+    data = {
+        "X_train": fe.fit_transform(X_train_raw), "y_train": y_train,
+        "X_val": fe.transform(X_val_raw), "y_val": y_val,
+        "X_test": fe.transform(X_test_raw),
+    }
+    eng_cols = data["X_train"].columns.tolist()
+    orig_cols = set(X_train_raw.columns)
 
-    # Internal 90/10 split of Train for GBDT early stopping so Val remains 100% untouched!
-    X_tr_sub_eng, X_es_eng, y_tr_sub, y_es = train_test_split(
-        X_train_eng, y_train, test_size=0.10, stratify=y_train, random_state=RANDOM_STATE
-    )
-    X_tr_sub_raw, X_es_raw, _, _ = train_test_split(
-        X_train_raw, y_train, test_size=0.10, stratify=y_train, random_state=RANDOM_STATE
-    )
+    results, search_rows, curves = [], [], []
+    val_probs_dict, test_probs_dict, best_params = {}, {}, {}
+    native_imp, perm_imp = {}, {}
 
-    results = []
-    val_probs_dict = {}
-    test_probs_dict = {}
-    fi_records = {}
-
-    def record_model(name: str, val_p: np.ndarray, test_p: np.ndarray, elapsed: float) -> None:
-        val_p = val_p.astype(np.float32)
-        test_p = test_p.astype(np.float32)
-        val_probs_dict[name] = val_p
-        test_probs_dict[name] = test_p
-        m_test = evaluate_probs(test_p, y_test)
-        m_val = evaluate_probs(val_p, y_val)
-        row = {
+    def record_model(name, val_p, test_p, fit_s, predict_s, rounds=None) -> None:
+        val_p, test_p = val_p.astype(np.float32), test_p.astype(np.float32)
+        val_probs_dict[name], test_probs_dict[name] = val_p, test_p
+        m_test, m_val = evaluate_probs(test_p, y_test), evaluate_probs(val_p, y_val)
+        results.append({
             "model": name,
             "val_accuracy": m_val["accuracy"],
             "val_macro_f1": m_val["macro_f1"],
             "val_log_loss": m_val["log_loss"],
-            "accuracy": m_test["accuracy"],
-            "balanced_accuracy": m_test["balanced_accuracy"],
-            "macro_f1": m_test["macro_f1"],
-            "weighted_f1": m_test["weighted_f1"],
-            "log_loss": m_test["log_loss"],
-            "ece": m_test["ece"],
-            "train_seconds": round(elapsed, 2),
-        }
-        results.append(row)
+            **m_test,
+            "fit_seconds": round(fit_s, 2),
+            "predict_seconds": round(predict_s, 3),
+            "rounds_used": rounds,
+        })
         print(
-            f"   [{name}] Test Acc={m_test['accuracy']*100:.2f}% | "
-            f"Macro-F1={m_test['macro_f1']*100:.2f}% | LogLoss={m_test['log_loss']:.4f} | "
-            f"ECE={m_test['ece']:.4f} ({elapsed:.1f}s)"
+            f"   [{name}] Test Acc={m_test['accuracy']*100:.2f}% | Macro-F1={m_test['macro_f1']*100:.2f}% | "
+            f"LogLoss={m_test['log_loss']:.4f} (fit {fit_s:.1f}s, predict {predict_s:.2f}s)", flush=True
         )
 
-    # --- Model 1: Logistic Regression Baseline (with Yeo-Johnson + StandardScaler) ---
-    print("\n2) Training Baseline Models...")
-    ts = time.time()
+    print("\n2) Logistic regression baseline...")
+    start = time.perf_counter()
     lin_prep = build_linear_preprocessor(use_engineered=True)
     X_tr_lin = lin_prep.fit_transform(X_train_raw)
-    X_val_lin = lin_prep.transform(X_val_raw)
-    X_test_lin = lin_prep.transform(X_test_raw)
-    logreg = LogisticRegression(max_iter=300, C=2.0, solver="lbfgs", random_state=RANDOM_STATE)
+    logreg = LogisticRegression(max_iter=1000, C=2.0, solver="lbfgs", random_state=RANDOM_STATE)
     logreg.fit(X_tr_lin, y_train)
-    record_model("LogReg_Preprocessed", logreg.predict_proba(X_val_lin), logreg.predict_proba(X_test_lin), time.time() - ts)
-    del lin_prep, X_tr_lin, X_val_lin, X_test_lin, logreg
+    fit_s = time.perf_counter() - start
+    print(f"   lbfgs iterations: {int(logreg.n_iter_.max())} / {logreg.max_iter}")
+    val_p, _ = timed_proba(logreg, lin_prep.transform(X_val_raw))
+    start = time.perf_counter()
+    test_p = logreg.predict_proba(lin_prep.transform(X_test_raw))
+    record_model("LogReg", val_p, test_p, fit_s, time.perf_counter() - start)
+    del lin_prep, X_tr_lin, logreg
     gc.collect()
 
-    # --- Model 2: Single Decision Tree Baseline ---
-    ts = time.time()
-    dt = DecisionTreeClassifier(max_depth=24, min_samples_leaf=4, random_state=RANDOM_STATE)
-    dt.fit(X_train_eng, y_train)
-    record_model("DecisionTree_Eng", dt.predict_proba(X_val_eng), dt.predict_proba(X_test_eng), time.time() - ts)
-    del dt
-    gc.collect()
+    print("\n3) Tuning each tree method on the validation set...")
+    for name in SEARCH_SPACE:
+        cache = MODELS_DIR / f"{name}{'_' + str(sample) if sample else ''}.joblib"
+        if resume and cache.exists():
+            out = joblib.load(cache)
+            print(f"   [{name}] resumed from {cache.name}")
+        else:
+            out = run_family(name, data)
+            joblib.dump(out, cache)
+        record_model(name, out["val_p"], out["test_p"], out["fit_seconds"], out["predict_seconds"], out["rounds"])
+        search_rows += out["search"]
+        best_params[name] = out["params"]
+        perm_imp[name] = out["permutation"]
+        if out["native"] is not None:
+            native_imp[name] = out["native"]
+        if out["curve"] is not None:
+            curves.append(out["curve"])
 
-    # --- Model 3: LightGBM on Raw 54 Features (Preprocessing Ablation) ---
-    print("\n3) Training Tree & Boosting Ensembles...")
-    ts = time.time()
-    lgb_raw = LGBMClassifier(
-        objective="multiclass",
-        num_class=7,
-        n_estimators=700,
-        learning_rate=0.08,
-        num_leaves=127,
-        subsample=0.8,
-        subsample_freq=1,
-        colsample_bytree=0.8,
-        min_child_samples=20,
-        random_state=RANDOM_STATE,
-        n_jobs=4,
-        verbose=-1,
-    )
-    lgb_raw.fit(
-        X_tr_sub_raw,
-        y_tr_sub,
-        eval_set=[(X_es_raw, y_es)],
-        callbacks=[lgb_early_stopping(30, verbose=False), log_evaluation(0)],
-    )
-    record_model("LightGBM_Raw54", lgb_raw.predict_proba(X_val_raw), lgb_raw.predict_proba(X_test_raw), time.time() - ts)
-    del lgb_raw, X_tr_sub_raw, X_es_raw
-    gc.collect()
-
-    # --- Model 4: LightGBM on Engineered 74 Features ---
-    ts = time.time()
-    lgb_eng = LGBMClassifier(
-        objective="multiclass",
-        num_class=7,
-        n_estimators=700,
-        learning_rate=0.08,
-        num_leaves=127,
-        subsample=0.8,
-        subsample_freq=1,
-        colsample_bytree=0.8,
-        min_child_samples=20,
-        random_state=RANDOM_STATE,
-        n_jobs=4,
-        verbose=-1,
-    )
-    lgb_eng.fit(
-        X_tr_sub_eng,
-        y_tr_sub,
-        eval_set=[(X_es_eng, y_es)],
-        callbacks=[lgb_early_stopping(30, verbose=False), log_evaluation(0)],
-    )
-    fi_records["LightGBM"] = lgb_eng.booster_.feature_importance(importance_type="gain").astype(np.float64)
-    record_model("LightGBM_Eng74", lgb_eng.predict_proba(X_val_eng), lgb_eng.predict_proba(X_test_eng), time.time() - ts)
-    del lgb_eng
-    gc.collect()
-
-    # --- Model 5: XGBoost (Hist) on Engineered 74 Features ---
-    ts = time.time()
-    xgb_eng = XGBClassifier(
-        objective="multi:softprob",
-        num_class=7,
-        eval_metric="mlogloss",
-        tree_method="hist",
-        n_estimators=700,
-        learning_rate=0.08,
-        max_depth=9,
-        subsample=0.8,
-        colsample_bytree=0.8,
-        min_child_weight=3,
-        early_stopping_rounds=30,
-        random_state=RANDOM_STATE,
-        n_jobs=4,
-    )
-    xgb_eng.fit(X_tr_sub_eng, y_tr_sub, eval_set=[(X_es_eng, y_es)], verbose=False)
-    fi_records["XGBoost"] = xgb_eng.feature_importances_.astype(np.float64)
-    record_model("XGBoost_Eng74", xgb_eng.predict_proba(X_val_eng), xgb_eng.predict_proba(X_test_eng), time.time() - ts)
-    del xgb_eng, X_tr_sub_eng, X_es_eng, y_tr_sub, y_es
-    gc.collect()
-
-    # --- Model 6: HistGradientBoostingClassifier (sklearn) ---
-    ts = time.time()
-    hgb = HistGradientBoostingClassifier(
-        max_iter=300,
-        learning_rate=0.09,
-        max_leaf_nodes=127,
-        min_samples_leaf=20,
-        early_stopping=True,
-        validation_fraction=0.1,
-        n_iter_no_change=20,
-        random_state=RANDOM_STATE,
-    )
-    hgb.fit(X_train_eng, y_train)
-    record_model("HistGB_Eng74", hgb.predict_proba(X_val_eng), hgb.predict_proba(X_test_eng), time.time() - ts)
-    del hgb
-    gc.collect()
-
-    # --- Model 7: Random Forest (Bagging) ---
-    ts = time.time()
-    rf = RandomForestClassifier(
-        n_estimators=150,
-        max_depth=28,
-        min_samples_leaf=2,
-        max_features="sqrt",
-        n_jobs=4,
-        random_state=RANDOM_STATE,
-    )
-    rf.fit(X_train_eng, y_train)
-    fi_records["RandomForest"] = rf.feature_importances_.astype(np.float64)
-    record_model("RandomForest_Eng74", rf.predict_proba(X_val_eng), rf.predict_proba(X_test_eng), time.time() - ts)
-    del rf
-    gc.collect()
-
-    # --- Model 8: Extra Trees (Randomized Bagging Ensemble) ---
-    ts = time.time()
-    et = ExtraTreesClassifier(
-        n_estimators=150,
-        max_depth=32,
-        min_samples_leaf=2,
-        max_features="sqrt",
-        n_jobs=4,
-        random_state=RANDOM_STATE,
-    )
-    et.fit(X_train_eng, y_train)
-    fi_records["ExtraTrees"] = et.feature_importances_.astype(np.float64)
-    record_model("ExtraTrees_Eng74", et.predict_proba(X_val_eng), et.predict_proba(X_test_eng), time.time() - ts)
-    del et, X_train_eng, X_val_eng, X_test_eng, X_train_raw, X_val_raw, X_test_raw
+    print("\n   Ablation: LightGBM on the 54 raw features with the same settings...")
+    model, fit_s, rounds = fit_model("LightGBM", _lightgbm(**best_params["LightGBM"]), X_train_raw, y_train)
+    val_p, _ = timed_proba(model, X_val_raw)
+    test_p, predict_s = timed_proba(model, X_test_raw)
+    record_model("LightGBM_Raw54", val_p, test_p, fit_s, predict_s, rounds)
+    del model, data, X_train_raw, X_val_raw, X_test_raw
     gc.collect()
 
     # --- Stage 4: Heterogeneous Ensemble Combination ---
     print("\n4) Building Heterogeneous Ensembles (Blending & Stacking on untouched Val)...")
     ensemble_members = [
-        "LightGBM_Eng74",
-        "XGBoost_Eng74",
-        "HistGB_Eng74",
-        "RandomForest_Eng74",
-        "ExtraTrees_Eng74",
+        "LightGBM",
+        "XGBoost",
+        "HistGB",
+        "RandomForest",
+        "ExtraTrees",
     ]
+    base = {r["model"]: r for r in results}
+    member_fit = sum(base[m]["fit_seconds"] for m in ensemble_members)
+    member_pred = sum(base[m]["predict_seconds"] for m in ensemble_members)
     val_list = [val_probs_dict[m] for m in ensemble_members]
     test_list = [test_probs_dict[m] for m in ensemble_members]
 
@@ -446,14 +351,14 @@ def run_pipeline() -> None:
     ts = time.time()
     eq_val = np.mean(val_list, axis=0)
     eq_test = np.mean(test_list, axis=0)
-    record_model("Ensemble_EqualSoftVote", eq_val, eq_test, time.time() - ts)
+    record_model("Ensemble_EqualSoftVote", eq_val, eq_test, member_fit + time.time() - ts, member_pred)
 
     # 4b. Optimal Weighted Soft Voting (SLSQP on Validation Log-Loss)
     ts = time.time()
     opt_weights = fit_simplex_weights(val_list, y_val)
     w_val = sum(w * p for w, p in zip(opt_weights, val_list))
     w_test = sum(w * p for w, p in zip(opt_weights, test_list))
-    record_model("Ensemble_WeightedSoftVote", w_val, w_test, time.time() - ts)
+    record_model("Ensemble_WeightedSoftVote", w_val, w_test, member_fit + time.time() - ts, member_pred)
     print("   Optimized Soft-Vote Weights:")
     for m, w in zip(ensemble_members, opt_weights):
         print(f"     {m}: {w:.4f}")
@@ -473,7 +378,7 @@ def run_pipeline() -> None:
     meta_final = LogisticRegression(C=1.0, max_iter=500, solver="lbfgs", random_state=RANDOM_STATE)
     meta_final.fit(X_meta_val, y_val)
     stack_test_probs = meta_final.predict_proba(X_meta_test)
-    record_model("Ensemble_Stacking_LogReg", stack_val_oof, stack_test_probs, time.time() - ts)
+    record_model("Ensemble_Stacking_LogReg", stack_val_oof, stack_test_probs, member_fit + time.time() - ts, member_pred)
 
     # Choose best ensemble on Val Log-Loss for Post-Processing
     cand_names = ["Ensemble_EqualSoftVote", "Ensemble_WeightedSoftVote", "Ensemble_Stacking_LogReg"]
@@ -530,14 +435,18 @@ def run_pipeline() -> None:
     conf_pairs_raw = top_confusion_pairs(y_test, preds_raw_best, top_k=10)
     conf_pairs_post = top_confusion_pairs(y_test, preds_post_macro, top_k=10)
 
-    # 5e. Feature importances aggregation
+    # 5e. Feature importances, kept separate per method
     fi_df = pd.DataFrame({"feature": eng_cols})
-    for m_name, imp in fi_records.items():
-        fi_df[f"{m_name}_norm"] = imp / (imp.sum() + 1e-12)
-    norm_cols = [c for c in fi_df.columns if c.endswith("_norm")]
-    fi_df["mean_norm_importance"] = fi_df[norm_cols].mean(axis=1)
+    for m_name, imp in native_imp.items():
+        fi_df[f"{m_name}_native"] = imp
+    for m_name, imp in perm_imp.items():
+        fi_df[f"{m_name}_permutation"] = imp
     fi_df["is_engineered"] = ~fi_df["feature"].isin(orig_cols)
-    fi_df = fi_df.sort_values("mean_norm_importance", ascending=False).reset_index(drop=True)
+
+    # 5f. Bootstrap intervals; reference = model with best validation macro-F1
+    reference = max(results, key=lambda r: r["val_macro_f1"])["model"]
+    test_preds = {n: p.argmax(axis=1) for n, p in test_probs_dict.items()}
+    bootstrap_intervals(y_test, test_preds, reference).to_csv(REPORTS_DIR / "bootstrap_intervals.csv", index=False)
 
     # Save tables & plots
     results_df = pd.DataFrame(results)
@@ -547,6 +456,10 @@ def run_pipeline() -> None:
     conf_pairs_raw.to_csv(REPORTS_DIR / "top_confusions_raw.csv", index=False)
     conf_pairs_post.to_csv(REPORTS_DIR / "top_confusions_post.csv", index=False)
     fi_df.to_csv(REPORTS_DIR / "feature_importances.csv", index=False)
+    pd.DataFrame(search_rows).to_csv(REPORTS_DIR / "tuning_results.csv", index=False)
+    curve_df = pd.concat(curves, ignore_index=True)
+    curve_df.to_csv(REPORTS_DIR / "ensemble_size_curves.csv", index=False)
+    (REPORTS_DIR / "best_params.json").write_text(json.dumps(best_params, indent=2))
 
     plot_model_comparison(results_df, FIGURES_DIR / "model_comparison.png")
     plot_confusion_comparison(y_test, preds_raw_best, preds_post_macro, FIGURES_DIR / "confusion_matrix_comparison.png")
@@ -559,10 +472,17 @@ def run_pipeline() -> None:
         FIGURES_DIR / "postprocess_reliability_diagram.png",
     )
     plot_selective_prediction(sel_df, FIGURES_DIR / "postprocess_selective_prediction.png")
-    plot_feature_importances(fi_df, FIGURES_DIR / "feature_importances_top20.png")
+    plot_importance_by_method(fi_df, "_native", "Native importance by method",
+                              FIGURES_DIR / "feature_importance_native.png")
+    plot_importance_by_method(fi_df, "_permutation", "Permutation importance (drop in validation macro-F1)",
+                              FIGURES_DIR / "feature_importance_permutation.png")
+    plot_size_curves(curve_df, FIGURES_DIR / "ensemble_size_curves.png")
+    plot_cost(results_df, N_JOBS, FIGURES_DIR / "performance_vs_cost.png")
 
     summary_payload = {
         "best_ensemble": best_ens_name,
+        "n_jobs": N_JOBS,
+        "sample": sample,
         "soft_vote_weights": {m: round(float(w), 4) for m, w in zip(ensemble_members, opt_weights)},
         "postprocessing": {
             "temperature": round(float(temp_scaler.temperature_), 4),
@@ -580,4 +500,10 @@ def run_pipeline() -> None:
 
 
 if __name__ == "__main__":
-    run_pipeline()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--sample", type=int, help="quick run on a stratified subsample")
+    parser.add_argument("--resume", action="store_true", help="reuse per-model checkpoints in outputs/models")
+    args = parser.parse_args()
+    # Threads instead of processes: full-size bagging models overflow shared memory.
+    with parallel_config(backend="threading"):
+        run_pipeline(args.sample, args.resume)

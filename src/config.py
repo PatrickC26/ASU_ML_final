@@ -1,12 +1,14 @@
 """Configuration, schema definitions, and path helpers for UCI Covertype project."""
 
+import os
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 DATA_DIR = PROJECT_ROOT / "data"
 RAW_DATA_PATH = DATA_DIR / "covtype.data.gz"
 INFO_PATH = DATA_DIR / "covtype.info"
-OUTPUT_DIR = PROJECT_ROOT / "outputs"
+# COVTYPE_OUTPUT_DIR redirects results, e.g. for quick smoke runs.
+OUTPUT_DIR = Path(os.environ.get("COVTYPE_OUTPUT_DIR", PROJECT_ROOT / "outputs"))
 FIGURES_DIR = OUTPUT_DIR / "figures"
 MODELS_DIR = OUTPUT_DIR / "models"
 REPORTS_DIR = OUTPUT_DIR / "reports"
