@@ -18,8 +18,7 @@ from sklearn.metrics import accuracy_score, f1_score
 from sklearn.model_selection import train_test_split
 
 from src.config import (
-    FIGURES_DIR, RANDOM_STATE, REPORTS_DIR, TARGET_COL, WILDERNESS_COLS, WILDERNESS_NAMES,
-    ensure_output_dirs,
+    RANDOM_STATE, REPORTS_DIR, TARGET_COL, WILDERNESS_COLS, WILDERNESS_NAMES, run_output_dirs,
 )
 from src.data_utils import decode_one_hot_index, load_covertype
 from src.models import SEARCH_SPACE, fit_model
@@ -29,8 +28,11 @@ MODELS = ["LogReg", "Bagging", "RandomForest", "AdaBoost", "LightGBM", "XGBoost"
 
 
 def run_spatial(sample: int | None = None) -> pd.DataFrame:
-    ensure_output_dirs()
-    best_params = json.loads((REPORTS_DIR / "best_params.json").read_text())
+    figures_dir, reports_dir = run_output_dirs(sample)
+    # Settings come from the matching training run: its own folder for a subsample run
+    # when it exists, otherwise the full-data run.
+    source_dir = reports_dir if (reports_dir / "best_params.json").exists() else REPORTS_DIR
+    best_params = json.loads((source_dir / "best_params.json").read_text())
     df = load_covertype()
     if sample:
         df, _ = train_test_split(df, train_size=sample, stratify=df[TARGET_COL], random_state=RANDOM_STATE)
@@ -75,11 +77,11 @@ def run_spatial(sample: int | None = None) -> pd.DataFrame:
             gc.collect()
 
     out = pd.DataFrame(rows)
-    out.to_csv(REPORTS_DIR / "spatial_holdout.csv", index=False)
+    out.to_csv(reports_dir / "spatial_holdout.csv", index=False)
 
-    random_split = pd.read_csv(REPORTS_DIR / "model_comparison.csv").set_index("model")["accuracy"]
+    random_split = pd.read_csv(source_dir / "model_comparison.csv").set_index("model")["accuracy"]
     pivot = out.pivot(index="model", columns="held_out_area", values="accuracy").loc[MODELS]
-    pivot.insert(0, "Random split", [random_split["LogReg" if m == "LogReg" else m] for m in MODELS])
+    pivot.insert(0, "Random split", [random_split[m] for m in MODELS])
     ax = (pivot * 100).plot.bar(figsize=(12, 5), width=0.82, rot=0)
     ax.set_ylabel("Accuracy (%)")
     ax.set_xlabel("")
@@ -87,7 +89,7 @@ def run_spatial(sample: int | None = None) -> pd.DataFrame:
     ax.legend(title="Test set", fontsize=8, bbox_to_anchor=(1.01, 1), loc="upper left")
     ax.grid(axis="y", alpha=0.3)
     plt.tight_layout()
-    ax.figure.savefig(FIGURES_DIR / "spatial_holdout.png", dpi=150)
+    ax.figure.savefig(figures_dir / "spatial_holdout.png", dpi=150)
     plt.close(ax.figure)
     return out
 

@@ -2,6 +2,7 @@
 
 import argparse
 import gc
+import hashlib
 import json
 import time
 from pathlib import Path
@@ -31,12 +32,10 @@ from src.analysis import (
 )
 from src.config import (
     COVER_TYPE_NAMES,
-    FIGURES_DIR,
     MODELS_DIR,
     RANDOM_STATE,
-    REPORTS_DIR,
     TARGET_COL,
-    ensure_output_dirs,
+    run_output_dirs,
 )
 from src.data_utils import load_covertype
 from src.models import SEARCH_SPACE, _lightgbm, fit_model
@@ -217,6 +216,20 @@ def timed_proba(model, X) -> tuple[np.ndarray, float]:
     return probs.astype(np.float32), time.perf_counter() - start
 
 
+_CACHE_SOURCES = ("models.py", "preprocessing.py", "data_utils.py", "analysis.py")
+
+
+def cache_fingerprint(name: str, columns: list[str]) -> str:
+    """Hash of everything a cached model depends on, so --resume never reuses stale fits."""
+    h = hashlib.sha256()
+    h.update(json.dumps({"name": name, "candidates": SEARCH_SPACE[name][1], "columns": columns,
+                         "n_jobs": N_JOBS}, sort_keys=True, default=str).encode())
+    src_dir = Path(__file__).resolve().parent
+    for fname in _CACHE_SOURCES:
+        h.update((src_dir / fname).read_bytes())
+    return h.hexdigest()
+
+
 def run_family(name: str, data: dict) -> dict:
     """Tune one method on validation macro-F1, then evaluate and explain the winner."""
     builder, candidates = SEARCH_SPACE[name]
@@ -245,7 +258,7 @@ def run_family(name: str, data: dict) -> dict:
 
 
 def run_pipeline(sample: int | None = None, resume: bool = False) -> None:
-    ensure_output_dirs()
+    figures_dir, reports_dir = run_output_dirs(sample)
     t0 = time.time()
 
     print("1) Loading dataset & creating stratified splits (70% train / 15% val / 15% test)...")
@@ -309,11 +322,15 @@ def run_pipeline(sample: int | None = None, resume: bool = False) -> None:
     print("\n3) Tuning each tree method on the validation set...")
     for name in SEARCH_SPACE:
         cache = MODELS_DIR / f"{name}{'_' + str(sample) if sample else ''}.joblib"
-        if resume and cache.exists():
-            out = joblib.load(cache)
+        fingerprint = cache_fingerprint(name, eng_cols)
+        out = joblib.load(cache) if resume and cache.exists() else None
+        if out is not None and out.get("fingerprint") == fingerprint:
             print(f"   [{name}] resumed from {cache.name}")
         else:
+            if out is not None:
+                print(f"   [{name}] {cache.name} is out of date (code or settings changed); refitting")
             out = run_family(name, data)
+            out["fingerprint"] = fingerprint
             joblib.dump(out, cache)
         record_model(name, out["val_p"], out["test_p"], out["fit_seconds"], out["predict_seconds"], out["rounds"])
         search_rows += out["search"]
@@ -353,10 +370,18 @@ def run_pipeline(sample: int | None = None, resume: bool = False) -> None:
     eq_test = np.mean(test_list, axis=0)
     record_model("Ensemble_EqualSoftVote", eq_val, eq_test, member_fit + time.time() - ts, member_pred)
 
+    # Both learned combiners are scored on validation out-of-fold, so that choosing between
+    # them (and the bootstrap reference) never uses rows a combiner was fitted on.
+    skf = StratifiedKFold(n_splits=5, shuffle=True, random_state=RANDOM_STATE)
+    val_folds = list(skf.split(np.zeros(len(y_val)), y_val))
+
     # 4b. Optimal Weighted Soft Voting (SLSQP on Validation Log-Loss)
     ts = time.time()
+    w_val = np.zeros_like(val_list[0], dtype=np.float64)
+    for tr_idx, va_idx in val_folds:
+        fold_w = fit_simplex_weights([p[tr_idx] for p in val_list], y_val[tr_idx])
+        w_val[va_idx] = sum(w * p[va_idx] for w, p in zip(fold_w, val_list))
     opt_weights = fit_simplex_weights(val_list, y_val)
-    w_val = sum(w * p for w, p in zip(opt_weights, val_list))
     w_test = sum(w * p for w, p in zip(opt_weights, test_list))
     record_model("Ensemble_WeightedSoftVote", w_val, w_test, member_fit + time.time() - ts, member_pred)
     print("   Optimized Soft-Vote Weights:")
@@ -368,9 +393,8 @@ def run_pipeline(sample: int | None = None, resume: bool = False) -> None:
     X_meta_val = build_meta_features(val_list)
     X_meta_test = build_meta_features(test_list)
 
-    skf = StratifiedKFold(n_splits=5, shuffle=True, random_state=RANDOM_STATE)
     stack_val_oof = np.zeros_like(val_list[0], dtype=np.float64)
-    for tr_idx, va_idx in skf.split(X_meta_val, y_val):
+    for tr_idx, va_idx in val_folds:
         meta_cv = LogisticRegression(C=1.0, max_iter=500, solver="lbfgs", random_state=RANDOM_STATE)
         meta_cv.fit(X_meta_val[tr_idx], y_val[tr_idx])
         stack_val_oof[va_idx] = meta_cv.predict_proba(X_meta_val[va_idx])
@@ -446,38 +470,38 @@ def run_pipeline(sample: int | None = None, resume: bool = False) -> None:
     # 5f. Bootstrap intervals; reference = model with best validation macro-F1
     reference = max(results, key=lambda r: r["val_macro_f1"])["model"]
     test_preds = {n: p.argmax(axis=1) for n, p in test_probs_dict.items()}
-    bootstrap_intervals(y_test, test_preds, reference).to_csv(REPORTS_DIR / "bootstrap_intervals.csv", index=False)
+    bootstrap_intervals(y_test, test_preds, reference).to_csv(reports_dir / "bootstrap_intervals.csv", index=False)
 
     # Save tables & plots
     results_df = pd.DataFrame(results)
-    results_df.to_csv(REPORTS_DIR / "model_comparison.csv", index=False)
-    per_class_comp.to_csv(REPORTS_DIR / "per_class_postprocessing.csv", index=False)
-    sel_df.to_csv(REPORTS_DIR / "selective_prediction.csv", index=False)
-    conf_pairs_raw.to_csv(REPORTS_DIR / "top_confusions_raw.csv", index=False)
-    conf_pairs_post.to_csv(REPORTS_DIR / "top_confusions_post.csv", index=False)
-    fi_df.to_csv(REPORTS_DIR / "feature_importances.csv", index=False)
-    pd.DataFrame(search_rows).to_csv(REPORTS_DIR / "tuning_results.csv", index=False)
+    results_df.to_csv(reports_dir / "model_comparison.csv", index=False)
+    per_class_comp.to_csv(reports_dir / "per_class_postprocessing.csv", index=False)
+    sel_df.to_csv(reports_dir / "selective_prediction.csv", index=False)
+    conf_pairs_raw.to_csv(reports_dir / "top_confusions_raw.csv", index=False)
+    conf_pairs_post.to_csv(reports_dir / "top_confusions_post.csv", index=False)
+    fi_df.to_csv(reports_dir / "feature_importances.csv", index=False)
+    pd.DataFrame(search_rows).to_csv(reports_dir / "tuning_results.csv", index=False)
     curve_df = pd.concat(curves, ignore_index=True)
-    curve_df.to_csv(REPORTS_DIR / "ensemble_size_curves.csv", index=False)
-    (REPORTS_DIR / "best_params.json").write_text(json.dumps(best_params, indent=2))
+    curve_df.to_csv(reports_dir / "ensemble_size_curves.csv", index=False)
+    (reports_dir / "best_params.json").write_text(json.dumps(best_params, indent=2))
 
-    plot_model_comparison(results_df, FIGURES_DIR / "model_comparison.png")
-    plot_confusion_comparison(y_test, preds_raw_best, preds_post_macro, FIGURES_DIR / "confusion_matrix_comparison.png")
+    plot_model_comparison(results_df, figures_dir / "model_comparison.png")
+    plot_confusion_comparison(y_test, preds_raw_best, preds_post_macro, figures_dir / "confusion_matrix_comparison.png")
     plot_reliability_diagram(
         best_test_probs,
         cal_test_probs,
         y_test,
         m_raw_best["ece"],
         m_cal["ece"],
-        FIGURES_DIR / "postprocess_reliability_diagram.png",
+        figures_dir / "postprocess_reliability_diagram.png",
     )
-    plot_selective_prediction(sel_df, FIGURES_DIR / "postprocess_selective_prediction.png")
+    plot_selective_prediction(sel_df, figures_dir / "postprocess_selective_prediction.png")
     plot_importance_by_method(fi_df, "_native", "Native importance by method",
-                              FIGURES_DIR / "feature_importance_native.png")
+                              figures_dir / "feature_importance_native.png")
     plot_importance_by_method(fi_df, "_permutation", "Permutation importance (drop in validation macro-F1)",
-                              FIGURES_DIR / "feature_importance_permutation.png")
-    plot_size_curves(curve_df, FIGURES_DIR / "ensemble_size_curves.png")
-    plot_cost(results_df, N_JOBS, FIGURES_DIR / "performance_vs_cost.png")
+                              figures_dir / "feature_importance_permutation.png")
+    plot_size_curves(curve_df, figures_dir / "ensemble_size_curves.png")
+    plot_cost(results_df, N_JOBS, figures_dir / "performance_vs_cost.png")
 
     summary_payload = {
         "best_ensemble": best_ens_name,
@@ -493,7 +517,7 @@ def run_pipeline(sample: int | None = None, resume: bool = False) -> None:
         },
         "total_runtime_seconds": round(time.time() - t0, 2),
     }
-    with open(REPORTS_DIR / "pipeline_summary.json", "w", encoding="utf-8") as f:
+    with open(reports_dir / "pipeline_summary.json", "w", encoding="utf-8") as f:
         json.dump(summary_payload, f, indent=2)
 
     print("\nPipeline complete! Total runtime:", f"{time.time() - t0:.1f}s")

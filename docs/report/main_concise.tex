@@ -1,0 +1,358 @@
+\documentclass[11pt]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage{amsmath}
+\usepackage{float}
+\usepackage{adjustbox}
+\usepackage{placeins}
+\usepackage[numbers]{natbib}
+\usepackage[hidelinks]{hyperref}
+\usepackage{caption}
+\captionsetup{font=small,labelfont=bf,skip=3pt}
+\graphicspath{{../../outputs/figures/}}
+\newcommand{\TODO}[1]{\textcolor{red}{\textbf{[TODO: #1]}}}
+\setlength{\parskip}{0.3em}\renewcommand{\topfraction}{0.9}\renewcommand{\bottomfraction}{0.8}\renewcommand{\textfraction}{0.1}\renewcommand{\floatpagefraction}{0.75}
+\setlength{\parindent}{0pt}\setlength{\textfloatsep}{8pt plus 2pt minus 2pt}\setlength{\floatsep}{8pt plus 2pt minus 2pt}\setlength{\intextsep}{8pt plus 2pt minus 2pt}\setlength{\textfloatsep}{8pt plus 2pt minus 2pt}\setlength{\floatsep}{8pt plus 2pt minus 2pt}
+
+\title{Filling a Gap Is Not Predicting a New Place:\\ What Ensemble Learning Does and Does Not Show on the UCI Covertype Data}
+\author{RAS 585 Final Project, Team 1 (Topic 11)\\
+Yanru (Patrick) Chen, Gwen Eging, Hunter Flechsig, Bradley Pollock, Dominick Trusko}
+\date{}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+We compare bagging, random forests, AdaBoost and gradient boosting (LightGBM, XGBoost, scikit-learn's HistGradientBoosting) for classifying the forest cover type of 30\,m $\times$ 30\,m cells in the Roosevelt National Forest, with a single decision tree and logistic regression as baselines. On a random 70/15/15 split every ensemble reaches about 97\% accuracy and 94.9--95.6\% macro-F1, about 4--5 macro-F1 points above a single tree; the differences among the best ensembles are small and, for several pairs, inside the sampling noise of the test set. AdaBoost takes about 25 times as long to fit as a random forest (AdaBoost is single-threaded; the others had 16 threads), and among the ensembles only the gradient-boosting libraries produce well-calibrated probabilities. The central result is different: when an entire wilderness area is held out, accuracy falls from about 97\% to 37--58\% on average across areas (34--63\% for individual ensembles), and in two of four areas logistic regression is as good as or better than every ensemble. The random-split scores therefore describe filling gaps in a mapped area, not predicting a new place.
+\end{abstract}
+
+\section{Filling the Gaps in a Forest Map (Problem Formulation)}\label{sec:intro}
+Land managers need to know which tree species grow where, but surveying every stand is expensive. Maps are cheap: elevation, slope, aspect, distances to water, roads and fire ignitions, and soil survey codes exist for every cell of a region. We ask whether a model trained on the surveyed cells can fill in the cover type of the cells that were never surveyed.
+
+\textbf{Task.} Given 54 cartographic features of a 30\,m $\times$ 30\,m cell, predict its cover type, one of seven classes (Spruce/Fir, Lodgepole Pine, Ponderosa Pine, Cottonwood/Willow, Aspen, Douglas-fir, Krummholz). The data are the UCI Covertype data \cite{covertype_uci,blackard1999}, from four wilderness areas of the Roosevelt National Forest in Colorado.
+
+\textbf{Intended use and assumptions.} The intended use is \emph{gap filling}: some cells in a mapped region are labelled, and the model labels the rest. This assumes that unlabelled cells resemble labelled cells in the same region and that the cartographic variables carry the signal. The model is \emph{not} intended to predict cover type in a region with no labelled cells. We return to this distinction throughout, as ``filling a gap'' versus ``predicting a new place,'' because it decides which results can be trusted for which purpose.
+
+\textbf{Why ensembles.} A single decision tree classifies by asking a sequence of yes/no questions about the features. It fits quickly and handles mixed feature types without rescaling, but a deep tree is unstable: small changes in the training data change its splits. Combining many trees reduces that instability (bagging, random forests) or corrects errors sequentially (boosting). Covertype is large (581,012 rows), mixes numeric and binary features and has strong non-linear structure, which suits tree ensembles. The assigned methods are bagging, random forests, AdaBoost and gradient boosting, compared on performance, computation and feature importance; logistic regression and a single tree are baselines, and everything else is secondary (Section~\ref{sec:extras}).
+
+\section{A Dataset Too Clean to Trust Blindly (Data Preparation)}\label{sec:data}
+Gap filling is only as good as the data. The data contain 581,012 cells with 10 numeric features (elevation, aspect, slope, horizontal and vertical distance to hydrology, horizontal distance to roadways and to fire points, three hillshade indices), 4 binary wilderness-area indicators and 40 binary soil-type indicators. Checks found no missing values and no exact duplicate rows, and each cell has exactly one wilderness area and one soil type. Table~\ref{tab:data} summarises the classes.
+
+\begin{table}[htbp]
+\centering\small
+\caption{Dataset summary. Class counts and shares are from \texttt{eda\_class\_distribution.csv}.}\label{tab:data}
+\begin{tabular}{lrr}
+\toprule
+Cover type & Cells & Share (\%) \\
+\midrule
+Spruce/Fir & 211,840 & 36.46 \\
+Lodgepole Pine & 283,301 & 48.76 \\
+Ponderosa Pine & 35,754 & 6.15 \\
+Cottonwood/Willow & 2,747 & 0.47 \\
+Aspen & 9,493 & 1.63 \\
+Douglas-fir & 17,367 & 2.99 \\
+Krummholz & 20,510 & 3.53 \\
+\midrule
+Total & 581,012 & 100 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The classes are strongly imbalanced: Lodgepole Pine is 48.8\% of cells and Spruce/Fir 36.5\%, while Cottonwood/Willow is 0.47\%, roughly 100 times smaller than Lodgepole Pine (Figure~\ref{fig:eda}). Accuracy is therefore dominated by the two big classes. Our main metric is \emph{macro-F1}: the F1 score (harmonic mean of precision and recall) computed per class and averaged with equal weights, so a rare class counts as much as a common one. We also report balanced accuracy (mean per-class recall), log-loss (average negative log probability of the true class) and expected calibration error (ECE, the average gap between stated confidence and actual accuracy over 15 bins).
+
+One quirk of the original data: the first 15,120 rows hold exactly 2,160 cells of each class, while the rest follow the natural imbalanced mix. Our splits are random over all rows, so this does not affect us, but a split by row order would.
+
+\textbf{Preprocessing and leakage.} Tree models need no scaling, so they receive the raw features plus engineered ones. We engineered 20 features (74 in total): 16 continuous (e.g.\ straight-line distance to hydrology, elevation minus vertical distance to hydrology, sine and cosine of aspect, hillshade summaries, pairwise distance means and differences) and 4 ordinal soil descriptors from the data dictionary (climatic zone, geologic zone, stoniness, rock outcrop). Each is computed from a single row, so no information flows between rows or between training and test sets. The only learned preprocessing is for logistic regression, fit on training data only: a Yeo--Johnson power transform (reduces skew), standardisation (zero mean, unit variance) and one-hot encoding of two zone codes.
+
+\textbf{Next question.} How should trees be combined to cope with the imbalance and overlapping classes?
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.44\textwidth]{eda_class_distribution.png}\hfill
+\includegraphics[width=0.44\textwidth]{eda_zone_composition_stacked.png}
+\caption{Left: class balance. Right: cover-type mix within each soil climatic zone. Lodgepole Pine and Spruce/Fir dominate overall, and the zones overlap heavily in their mix (Subalpine is 45\% Spruce/Fir and 52\% Lodgepole Pine), which previews where the models will confuse classes.}\label{fig:eda}
+\end{figure}
+
+\section{Why Many Trees Beat One (Model Development)}\label{sec:models}
+The data are large, imbalanced and mostly cartographic, which suits trees; the next question is how to combine many of them. \textbf{Bagging} \cite{breiman1996} trains each tree on a bootstrap resample of the rows (a sample drawn with replacement) and averages the votes. Averaging reduces \emph{variance}, the sensitivity of a deep tree to the training sample. In our bagging model every split may consider every feature. \textbf{Random forests} \cite{breiman2001} add a second source of randomness: each split considers only a random subset of features, which decorrelates the trees and so makes averaging more effective. Trees in both methods are independent and can be trained in parallel.
+
+\textbf{AdaBoost} \cite{freund1997} trains trees one after another, increasing the weight of training cells that earlier trees misclassified, and combines the trees by weighted vote. Boosting mainly reduces \emph{bias}, the error from a model being too simple. scikit-learn (1.9.1) implements the discrete SAMME variant, in which each tree casts a class vote rather than a probability. \textbf{Gradient boosting} \cite{friedman2001} also builds trees sequentially, but each new tree is fit to the gradient of the loss (for classification, roughly the remaining probability error) of the current ensemble. We use three implementations: LightGBM \cite{ke2017}, XGBoost \cite{chen2016} and scikit-learn's HistGradientBoosting (HistGB) \cite{pedregosa2011}; HistGB and LightGBM bin each numeric feature into a few hundred intervals to speed up split search. Boosting is inherently sequential, one reason for its higher training cost.
+
+\textbf{Baselines.} A single decision tree is the meaningful baseline: it shows what the ensembling itself buys. Logistic regression (C\,=\,2, 1,000 iterations, power-transformed and standardised features, no class weights) is a linear lower bound.
+
+\textbf{Settings.} Table~\ref{tab:hp} lists the fixed settings, search grids (2--4 settings per model) and selections, made on validation macro-F1. No model uses class weights. The grids are small, so conclusions are conditional on them.
+
+\begin{table}[H]
+\centering\footnotesize
+\caption{Hyperparameter grids and selected settings (validation macro-F1). Fixed settings: bagging, random forest and Extra Trees use 150 trees; AdaBoost 100 rounds, depth $d$, learning rate 0.5; LightGBM (cap 3,000 rounds) subsample 0.8, column sample 0.8, min.\ child weight 1, L2 1; XGBoost (cap 2,000 rounds) subsample 0.8, column sample 0.8, min.\ child weight 3; HistGB (cap 2,000 rounds) 127 leaves, min.\ 50 samples per leaf. Boosting libraries stop after 50 rounds without improvement on an internal 10\% slice of the training data.}\label{tab:hp}
+\begin{tabular}{p{2.1cm}p{6.4cm}p{3.6cm}}
+\toprule
+Model & Grid (settings tried) & Selected \\
+\midrule
+Single tree & max depth $\in\{24,\text{none}\}$ $\times$ min leaf $\in\{1,4\}$ (3 combinations) & no depth limit, leaf 1 \\
+Bagging & min leaf $\in\{1,4\}$ & leaf 1 \\
+Random forest & features per split $\in\{\sqrt{p},0.3p\}$, min leaf $\in\{1,2\}$ (3 combinations) & $0.3p$, leaf 1 \\
+Extra Trees & features per split $\in\{\sqrt{p},0.3p\}$ & $0.3p$ \\
+AdaBoost & tree depth $d\in\{3,10,20,25\}$ & $d=20$ \\
+LightGBM & leaves $\in\{127,255\}$, learning rate 0.05 & 255 leaves \\
+XGBoost & (rate, depth) $\in\{(0.08,9),(0.1,12)\}$ & (0.08, 9) \\
+HistGB & learning rate $\in\{0.05,0.02\}$, L2 = 1 & 0.05 \\
+Logistic regression & none (C\,=\,2) & C\,=\,2 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{Next question.} With the methods defined, how do we compare them without fooling ourselves?
+
+\section{Keeping the Comparison Honest (Experimental Design)}\label{sec:design}
+The methods only mean something if compared under identical, leak-free conditions. We split the data once, stratified by class, into 70/15/15 training, validation and test sets of 406,708 / 87,152 / 87,152 cells (seed 42). Table~\ref{tab:design} shows which data each step touches. Hyperparameters are chosen by validation macro-F1; the test set is used only to report. LightGBM, XGBoost and HistGB stop early on a 10\% slice of the \emph{training} data, so they fit on 90\% of it while the other methods use all of it, which slightly disadvantages them.
+
+\begin{table}[H]
+\centering\small
+\caption{Which data each step uses.}\label{tab:design}
+\begin{tabular}{p{5.6cm}p{5.4cm}}
+\toprule
+Step & Data used \\
+\midrule
+Fit model, learned scaling (logistic regression) & training set (406,708) \\
+Early stopping (boosting libraries) & internal 10\% of training set \\
+Hyperparameter selection, ensemble-size curves, permutation importance (drop in score when a feature is shuffled; Section~\ref{sec:feat}) & validation set (87,152; curves: 20,000-row subsample; permutation: 10,000 rows, 3 repeats) \\
+Soft-vote weights, stacking, temperature, thresholds & validation set \\
+All reported scores, 95\% intervals & test set (87,152), used once \\
+Spatial holdout & train on three wilderness areas, test on the fourth \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{Uncertainty.} We compute 95\% intervals from 2,000 bootstrap resamples of the test set; the same resamples give paired differences against AdaBoost (both models scored on the same resampled cells). These intervals capture only test-set sampling noise. There is one split and one seed, so \emph{training} variance (change under a different split or seed) is not measured.
+
+\textbf{Spatial holdout.} Neighbouring cells within a wilderness area are strongly related, and a random split puts near-neighbours of each test cell into training. To see how much this matters we also trained on three areas and tested on the fourth (leave-one-area-out) for bagging, random forest, AdaBoost, LightGBM, XGBoost and logistic regression, reusing the settings selected on the random split. As baseline we report the accuracy of always predicting the most common training class.
+
+\textbf{Next question.} Under this design, which ensemble wins, and does winning transfer beyond a random split?
+
+\section{The Head-to-Head (Results and Interpretation)}\label{sec:head}
+Which ensemble wins under this design, and what does winning mean?
+
+\subsection{Performance}\label{sec:perfsec}
+Table~\ref{tab:perf} and Figure~\ref{fig:perf} give test-set scores. Every ensemble sits between 94.9\% and 95.6\% macro-F1; the single tree reaches 90.75\% and logistic regression 57.89\% (accuracy 73.4\%, balanced accuracy 54.9\%). The gain from a single tree to the best ensemble, about 4.8 macro-F1 points, is the clearest ensemble benefit and is well outside the intervals.
+
+Among the ensembles the picture is murkier. AdaBoost has the highest point estimate (95.57), but its paired lead over HistGB (0.19 points) has an interval that includes zero ($-0.47$ to $+0.11$). Its lead over LightGBM (0.32 points; $-0.63$ to $-0.007$) is borderline, with the upper bound barely below zero. Its leads over bagging, random forest, Extra Trees and XGBoost are real but small, about 0.4 to 0.7 points. We therefore do not call any model ``the best'': AdaBoost, HistGB and LightGBM are practically tied, and these intervals exclude training variance.
+
+\begin{table}[htbp]
+\centering\footnotesize
+\caption{Test-set metrics (87,152 cells). Macro-F1 intervals are 95\% bootstrap intervals. $\Delta$ is the paired difference in macro-F1 to AdaBoost (percentage points, 95\% bootstrap interval); only HistGB's interval includes zero. Log-loss and ECE show AdaBoost's very poor probabilities.}\label{tab:perf}
+\setlength{\tabcolsep}{4pt}\begin{tabular}{lccccccc}
+\toprule
+Model & Acc.\ (\%) & Bal.\ acc.\ (\%) & Macro-F1 (\%) & 95\% interval & $\Delta$ vs AdaBoost & Log-loss & ECE \\
+\midrule
+AdaBoost & 97.68 & 94.72 & 95.57 & 95.16--95.95 & -- & 1.812 & 0.813 \\
+HistGB & 97.45 & 94.71 & 95.38 & 94.96--95.78 & $-0.47$ to $+0.11$ & 0.070 & 0.0046 \\
+LightGBM & 97.44 & 94.61 & 95.25 & 94.85--95.64 & $-0.63$ to $-0.007$ & 0.068 & 0.0042 \\
+XGBoost & 97.35 & 94.49 & 95.17 & 94.76--95.55 & $-0.70$ to $-0.08$ & 0.072 & 0.0026 \\
+Extra Trees & 97.27 & 94.28 & 95.08 & 94.67--95.47 & $-0.78$ to $-0.20$ & 0.091 & 0.0330 \\
+Random forest & 97.22 & 94.05 & 94.96 & 94.55--95.36 & $-0.87$ to $-0.33$ & 0.101 & 0.0421 \\
+Bagging & 97.13 & 94.07 & 94.88 & 94.43--95.28 & $-1.00$ to $-0.38$ & 0.097 & 0.0326 \\
+Single tree & 94.57 & 90.68 & 90.75 & 90.22--91.26 & $-5.26$ to $-4.40$ & 0.865 & 0.0543 \\
+Logistic regression & 73.41 & 54.85 & 57.89 & 57.10--58.65 & $-38.49$ to $-36.89$ & 0.611 & 0.0060 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.5\textwidth]{ranked_macro_f1.png}
+\caption{Test macro-F1 (\%) of the single tree and seven ensembles, ranked, with 95\% bootstrap intervals. The ensemble intervals overlap heavily; only the single tree is clearly lower. Logistic regression is not shown (Table~\ref{tab:perf}).}\label{fig:perf}
+\end{figure}
+
+\subsection{Computation}\label{sec:cost}
+Table~\ref{tab:cost} and Figure~\ref{fig:cost} show cost. Extra Trees (38\,s to fit) and random forest (58\,s) are the cheapest ensembles; AdaBoost is the most expensive at 1,478\,s, about 25 times slower to fit than a random forest. Extra Trees and random forest score 0.5--0.6 macro-F1 points below AdaBoost, so for 2--4\% of its training time one gives up about half a point. LightGBM (199\,s) is the fastest boosted model but the slowest to predict (16.8\,s on 87,152 cells); HistGB needs 888\,s to fit.
+
+\emph{Caveats.} Times are for the selected setting only, not the whole search; they come from one machine (WSL2) with a 16-thread budget; AdaBoost and the single tree are single-threaded while the others had 16 threads; the boosting libraries train on 90\% of the training data; and timings depend on machine load.
+
+\begin{figure}[htbp]
+\centering
+\begin{minipage}[c]{0.37\textwidth}
+\centering\footnotesize\setlength{\tabcolsep}{3pt}
+\captionof{table}{Fit and predict time (s) of the selected setting, and boosting rounds.}\label{tab:cost}
+\begin{tabular}{lrrr}
+\toprule
+Model & Fit & Pred. & Rounds \\
+\midrule
+Extra Trees & 37.9 & 0.82 & -- \\
+Random forest & 58.2 & 0.44 & -- \\
+Bagging & 179.6 & 1.40 & -- \\
+LightGBM & 199.4 & 16.80 & 1,231 \\
+XGBoost & 261.4 & 3.15 & 1,990 \\
+HistGB & 887.9 & 10.04 & 2,000 \\
+AdaBoost & 1,477.6 & 3.50 & 100 \\
+\midrule
+Single tree & 15.2 & 0.05 & -- \\
+Logistic reg. & 138.7 & 0.14 & -- \\
+\bottomrule
+\end{tabular}
+\end{minipage}\hfill
+\begin{minipage}[c]{0.60\textwidth}
+\centering
+\includegraphics[width=\linewidth]{cost_vs_f1.png}
+\captionof{figure}{Test macro-F1 against fit time (log scale; logistic regression, 57.9\%, is off the axis). Black outlines mark single-threaded models. Macro-F1 barely changes across a 40-fold range of fit time among the strong models; time, not score, separates them.}\label{fig:cost}
+\end{minipage}
+\end{figure}
+
+\subsection{Ensemble size and tree depth}
+Figure~\ref{fig:size} shows validation scores as trees or rounds are added (on a 20,000-row validation subsample, so values differ slightly from full-validation numbers; AdaBoost reads 96.25\% there against 95.72\% on the full set). Forests are close to their final level after about 50 trees: from 52 to 150 trees the curves move by less than 0.2 points. Boosting libraries need hundreds or thousands of rounds because each tree is small and damped by a learning rate (a factor shrinking its contribution). HistGB reached its 2,000-round cap and XGBoost stopped at 1,990 of 2,000, so neither triggered early stopping in the usual way; but their curves are almost flat at the end (HistGB 0.9545 at about 600 rounds against 0.9539 at 2,000; XGBoost 0.9536 at 1,334 against 0.9539 at 1,990), so a higher cap probably gains little, though we did not test it.
+
+AdaBoost depends strongly on how deep its trees are. Validation macro-F1 is 54.4\% with depth-3 trees, 93.4\% at depth 10 and 95.7\% at depth 20 (95.6\% at depth 25): the ``weak learners'' must be quite deep trees here.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.5\textwidth]{ensemble_size_macro_f1.png}
+\caption{Validation macro-F1 against trees or boosting rounds (log scale, 20,000-row subsample; y-axis starts at 80\%). Forests and AdaBoost plateau within tens of trees; gradient-boosting libraries take hundreds to thousands of rounds.}\label{fig:size}
+\end{figure}
+
+\subsection{Calibration: when probabilities matter}\label{sec:calib}
+The three gradient-boosting libraries are well calibrated (ECE below 0.005, log-loss about 0.07); forests are worse (ECE 0.033--0.042) and AdaBoost is far off (log-loss 1.81, ECE 0.81; Table~\ref{tab:perf}). In discrete AdaBoost each tree casts a class vote, and scikit-learn turns the weighted vote totals into ``probabilities'' with a softmax of the vote margin divided by $K-1$ ($K=7$ classes). Even if every tree agrees, the top class gets only about 0.17, so these are not probability estimates: an ECE of 0.81 at accuracy 0.98 implies a mean stated confidence near 0.16, and $-\ln 0.16\approx 1.8$ matches the log-loss. We did not plot AdaBoost's reliability curve.
+
+\subsection{Feature importance}\label{sec:feat}
+Native importances (impurity decrease or split gain) are not comparable across libraries, so we use \emph{permutation importance}: the drop in validation macro-F1 when one feature's values are shuffled, measured identically for every method (Figure~\ref{fig:imp}). The engineered feature elevation minus vertical distance to hydrology ranks first for all eight tree-based methods; plain elevation ranks second for seven and third for Extra Trees, where the wilderness-area-4 indicator is second. Soil climatic zone and distance combinations follow. Engineered features also help: LightGBM on the 54 raw features scores 94.18\% macro-F1 against 95.25\% with all 74, about 1.1 points (one run each, no paired interval).
+
+Two cautions apply. Elevation and the derived features are highly related, and correlated features share credit when one is shuffled, so each can look less important than it is. And importance describes what models use, not what causes cover type: elevation matters because species occupy elevation bands, not because it is a lever.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.56\textwidth]{permutation_heatmap.png}
+\caption{Permutation importance (drop in validation macro-F1, percentage points) of the eight features with the highest mean importance across the eight tree-based methods. Elevation minus vertical distance to hydrology, a feature we constructed, is first in every column (10 for Extra Trees, 63 for bagging); Elevation is second except for Extra Trees, where it is third behind the wilderness-area-4 indicator (not shown).}\label{fig:imp}
+\end{figure}
+
+\subsection{Where the errors are}\label{sec:err}
+Macro-F1 averages seven per-class scores, so where do the mistakes fall? Table~\ref{tab:perclass} and Figure~\ref{fig:heat} give every model's F1 on every class, with 95\% bootstrap intervals for the two rarest classes (1,000 unpaired resamples; the test set holds 412 Cottonwood/Willow and 1,424 Aspen cells). Error counts below are derived from each model's test accuracy and the confusion tables.
+
+\begin{table}[htbp]
+\centering\scriptsize\setlength{\tabcolsep}{2.5pt}
+\caption{Test F1 (\%) by model and class, with 95\% bootstrap intervals in brackets for Cottonwood/Willow (412 test cells) and Aspen (1,424). Large-class columns barely differ among ensembles; the Cottonwood/Willow intervals all overlap.}\label{tab:perclass}
+\begin{tabular}{lccccccc}
+\toprule
+Model & Spruce/Fir & Lodgepole & Ponderosa & Cottonwood/Willow & Aspen & Douglas-fir & Krummholz \\
+\midrule
+AdaBoost & 97.7 & 98.1 & 97.2 & 89.8 [87.3--92.0] & 92.9 [91.9--93.9] & 95.8 & 97.5 \\
+HistGB & 97.4 & 97.9 & 97.2 & 89.9 [87.5--92.0] & 92.4 [91.4--93.4] & 95.5 & 97.4 \\
+LightGBM & 97.5 & 97.9 & 97.0 & 90.3 [88.1--92.3] & 92.0 [90.9--93.0] & 94.9 & 97.2 \\
+XGBoost & 97.3 & 97.8 & 97.0 & 90.1 [87.8--92.2] & 91.8 [90.8--92.9] & 95.1 & 97.0 \\
+Extra Trees & 97.3 & 97.7 & 96.9 & 90.0 [87.6--92.2] & 91.6 [90.5--92.7] & 95.0 & 97.0 \\
+Random forest & 97.2 & 97.7 & 96.7 & 90.0 [87.6--92.2] & 91.3 [90.3--92.4] & 94.7 & 97.0 \\
+Bagging & 97.2 & 97.6 & 96.4 & 89.9 [87.5--92.0] & 91.9 [90.9--92.9] & 94.3 & 96.9 \\
+Single tree & 94.6 & 95.5 & 93.4 & 83.1 [79.9--85.9] & 84.8 [83.2--86.2] & 89.0 & 94.9 \\
+Logistic regression & 71.2 & 78.0 & 74.7 & 63.1 [58.8--67.2] & 12.6 [10.4--14.9] & 36.9 & 68.8 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{The same two classes, for every method.} For every ensemble the two largest confusions are Spruce/Fir predicted as Lodgepole Pine and the reverse. Together they account for 64.2\% (LightGBM) to 66.5\% (HistGB) of all errors across the seven ensembles, 65.7\% for the single tree and 70.1\% for logistic regression. For AdaBoost, LightGBM and random forest the counts are 736, 783 and 904 Spruce/Fir cells called Lodgepole Pine, and 569, 650 and 669 in the other direction (Figure~\ref{fig:cmsel}), roughly 2--3\% and 1.3--1.6\% of the true class. Methods as different as averaging independent deep trees and boosting sequential trees make nearly the same mistakes on the same cells, so we read this as a property of the data, not of any method: the two classes occupy overlapping elevation and soil zones (Figure~\ref{fig:eda}), and these features cannot separate every cell. No ensemble can recover what the inputs do not contain.
+
+\begin{figure}[htbp]
+\centering
+\begin{minipage}[c]{0.49\textwidth}\centering
+\includegraphics[width=\linewidth]{per_class_f1_heatmap.png}
+\captionof{figure}{Per-class test F1 for all nine models. Ensemble rows are nearly the same shade; the visible gaps are single tree versus ensembles and, far larger, logistic regression versus everything else.}\label{fig:heat}
+\end{minipage}\hfill
+\begin{minipage}[c]{0.49\textwidth}\centering
+\includegraphics[width=\linewidth]{confusion_matrices_selected.png}
+\captionof{figure}{Row-normalised confusion matrices (recall, \%) for AdaBoost, LightGBM, random forest and the single tree; cells below 0.5\% are blank. The ensembles look alike, with off-diagonal mass between Spruce/Fir and Lodgepole Pine and in the rare classes; the single tree has the same pattern with larger errors.}\label{fig:cmsel}
+\end{minipage}
+\end{figure}
+
+\textbf{Large classes.} F1 on Spruce/Fir, Lodgepole Pine and Ponderosa Pine differs by under 1 point among the seven ensembles (for example Spruce/Fir 97.2--97.7). AdaBoost is highest on all three, by about 0.4--0.5 points over random forest on the first two, as small as its macro-F1 lead. The single tree is about 2--4 points lower.
+
+\textbf{Rare classes.} Cottonwood/Willow has about 90 F1 for every ensemble (89.8--90.3) with heavily overlapping intervals (about 87--92), so we claim no ranking among them; the single tree is 83.1. Recall is 87.6--89.3\% for the seven ensembles against 83.7\% for the single tree and 55.1\% for logistic regression. The main confusion is with Ponderosa Pine: 33 to 41 of the 412 cells (8.0--10.0\%) for the ensembles, 60 (14.6\%) for the single tree and 121 (29.4\%) for logistic regression; plausibly (untested) the two classes co-occur in the lower montane zones. Aspen is where AdaBoost's per-class lead is most visible: 92.9 (interval 91.9--93.9) against 91.3 for random forest and 91.6 for Extra Trees, but the intervals overlap, so the lead is suggestive, not established. Aspen is mostly mistaken for Lodgepole Pine: 118 of 1,424 cells (8.3\%) for AdaBoost, 123 (8.6\%) for LightGBM and 150 (10.5\%) for random forest, likely reflecting aspen stands inside conifer zones and few Aspen training cells (untested). Douglas-fir is mistaken for Ponderosa Pine (91, 92 and 117 cells), and Krummholz for Spruce/Fir (77, 81 and 93). We did not separate overlap from scarcity as the cause of rare-class errors.
+
+\textbf{Logistic regression.} The linear baseline fails on the rare classes (Aspen F1 12.6, Douglas-fir 36.9), which is why its macro-F1 (57.9) is far below its accuracy (73.4): the large classes carry accuracy, while a macro average counts Aspen as much as Lodgepole Pine.
+
+\subsection{Secondary methods}\label{sec:extras}
+We also tried Extra Trees (a random-forest variant with random split thresholds; 95.08\% macro-F1, the cheapest ensemble), soft voting (averaging predicted probabilities of LightGBM, XGBoost, HistGB, random forest and Extra Trees; fitted weights are HistGB 0.50, LightGBM 0.45, Extra Trees 0.06) and stacking (a logistic regression on the members' probabilities, trained on validation data). Stacking reached 95.59\% macro-F1, equal-weight soft voting 95.45\% and weighted soft voting 95.60\%, none distinguishable from AdaBoost (paired intervals include zero), at the cost of fitting all members (about 1,549\,s). Per-class threshold tuning moved test macro-F1 from 95.59\% to 95.61\%, and temperature scaling (fitted $T=1.03$) did not improve calibration (ECE 0.0027 $\to$ 0.0028). Accepting only predictions with confidence at least 0.9 covers 93.4\% of cells at 99.5\% accuracy (stacked ensemble). The stacked ensemble's errors look like the others': 702 Spruce/Fir cells called Lodgepole Pine, 684 the other way (about 65\% of its errors), and 91 of 1,424 Aspen cells (6.4\%) called Lodgepole Pine. None of this changes the conclusions.
+
+\textbf{Next question.} If the best random-split model does not transfer, what does each finding actually tell us?
+
+\section{When the Place Is New (Spatial Holdout)}\label{sec:spatial}
+Everything above answers one question: how well can a model fill in a cell whose neighbours are labelled? The 97\% accuracy invites a bigger reading, that the model knows what grows where. The leave-one-area-out experiment tests that reading, and it fails.
+
+\begin{table}[htbp]
+\centering\footnotesize\setlength{\tabcolsep}{3.5pt}
+\caption{Accuracy (\%) when each wilderness area is held out, with random-split accuracy for reference. ``Mean ens.'' is the mean of the five ensembles. The last column is the accuracy of always predicting the most common training class.}\label{tab:spatial}
+\begin{tabular}{lrrrrrrrrr}
+\toprule
+Test set & Test cells & LogReg & Bagging & RF & AdaBoost & LightGBM & XGBoost & Mean ens. & Majority \\
+\midrule
+Random split & 87,152 & 73.4 & 97.1 & 97.2 & 97.7 & 97.4 & 97.3 & 97.4 & -- \\
+Rawah & 260,796 & 56.8 & 59.2 & 60.9 & 62.9 & 53.8 & 54.2 & 58.2 & 56.1 \\
+Neota & 29,884 & 56.9 & 53.5 & 55.0 & 53.7 & 54.1 & 52.9 & 53.9 & 30.1 \\
+Comanche Peak & 253,364 & 57.2 & 55.5 & 59.4 & 59.2 & 57.8 & 57.5 & 57.9 & 49.4 \\
+Cache la Poudre & 36,968 & 52.6 & 39.3 & 38.1 & 36.2 & 33.6 & 37.8 & 37.0 & 8.2 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.55\textwidth]{spatial_holdout_summary.png}
+\caption{Accuracy per held-out wilderness area: ensemble mean, logistic regression, and always predicting the most common training class; the dashed line is the 97\% random-split accuracy. The ensembles are near guessing in Rawah, and logistic regression beats them in Neota and Cache la Poudre.}\label{fig:spatial}
+\end{figure}
+
+Table~\ref{tab:spatial} and Figure~\ref{fig:spatial} show it. The ensembles drop from about 97\% to a mean of 58\% (Rawah), 54\% (Neota), 58\% (Comanche Peak) and 37\% (Cache la Poudre); individual ensemble scores range from 33.6\% to 62.9\%. We quote the area means as the headline (37--58\%).
+
+Accuracy flatters these numbers because the areas have very different class mixes. Rawah is 41\% Spruce/Fir and 56\% Lodgepole Pine; Neota is 62\% Spruce/Fir, 30\% Lodgepole Pine and 8\% Krummholz; Comanche Peak is 35\% Spruce/Fir and 49\% Lodgepole Pine; Cache la Poudre is 58\% Ponderosa Pine, 26\% Douglas-fir, 8\% Lodgepole Pine and 7\% Cottonwood/Willow. Always predicting Lodgepole Pine, the most common training class, gives 56.1\% in Rawah; the ensemble mean of 58.2\% is only 2 points higher, and LightGBM (53.8\%) and XGBoost (54.2\%) are \emph{below} that guess. In Comanche Peak the ensemble mean is 8.5 points above the guess (49.4\%). In Neota the ensembles beat guessing by about 24 points (53.9\% against 30.1\%), but logistic regression (56.9\%) beats every ensemble (best 55.0\%), and its present-class macro-F1 (0.52) is higher than any ensemble's (at most 0.45). In Cache la Poudre, which contains no Spruce/Fir, logistic regression (52.6\%) beats every ensemble (33.6--39.3\%). Macro-F1 over the classes present in the held-out area is only 0.24--0.45 for the ensembles, so the apparent 50--60\% accuracies mostly reflect the biggest class.
+
+Part of the collapse is a shift in class mix: Cache la Poudre holds all of the Cottonwood/Willow cells (7.4\% of its cells; none in the other areas), a class impossible to predict when absent from training, and 58\% of its cells are Ponderosa Pine (at most 5.6\% of any other area) and 26\% Douglas-fir (3.0\% in Comanche Peak). This does not explain the other three areas. A \emph{likely} further explanation is that the random split is inflated by near-duplicate neighbours: a test cell's neighbours, with nearly identical elevation, soil and distances, are in the training set, and a deep tree can memorise them. We did not test this directly (for example with a spatial-block split inside an area), so it remains a hypothesis.
+
+The ranking among ensembles from Section~\ref{sec:head} also does not carry over: AdaBoost is best in Rawah, random forest in Neota and Comanche Peak, and bagging in Cache la Poudre, each a single run on one area.
+
+\section{Climbing Back Out: What the Findings Mean}
+If random-split scores answer only the gap-filling question, what do the findings mean for choosing and trusting a model? We connect each to the section it answers.
+
+\textbf{Which method for which job (answers Sections~\ref{sec:models} and \ref{sec:perfsec}).} For filling gaps where only the label is needed, AdaBoost has the highest score, HistGB and LightGBM are indistinguishable from it or nearly so, and random forest and Extra Trees are about half a point lower. The honest answer to ``which ensemble is best'' is that it depends on the job, and the accuracy differences are small relative to the other differences below.
+
+\textbf{Accuracy and compute (answers Section~\ref{sec:cost}).} If time matters, Extra Trees and random forest deliver most of the benefit in under a minute. If calibrated probabilities matter, as in the confidence-based rejection of Section~\ref{sec:extras}, the choice narrows to gradient boosting. Of those, LightGBM fits in 199\,s (HistGB 888\,s, XGBoost 261\,s) and is 0.32 macro-F1 points below AdaBoost, so it is our pick for map filling; HistGB is closer in score (0.19 points, not significant) at about four and a half times the fitting time.
+
+\textbf{Probabilities (answers Section~\ref{sec:calib}).} AdaBoost's labels are accurate, but its scores are not probabilities; do not use them for thresholds or risk estimates without recalibration.
+
+\textbf{Where errors come from (answers Section~\ref{sec:data} and Section~\ref{sec:err}).} Every method confuses Spruce/Fir with Lodgepole Pine in the same way, about two thirds of all errors. A better algorithm would likely not remove them; different information (finer terrain or stand-age data) might, and only a test on new places would show whether it transfers. On the rare classes the intervals mostly overlap, so we would not choose a method for its rare-class performance.
+
+\textbf{What the models learned (answers Sections~\ref{sec:data} and \ref{sec:feat}).} Elevation and the derived elevation features dominate. This matches the ecology (cover types occupy elevation bands) and suggests the models rely on a few strong signals, exactly those most likely to shift in a new region.
+
+\textbf{What ``generalisation'' means (answers Sections~\ref{sec:intro}, \ref{sec:design} and \ref{sec:spatial}).} A random test set measures generalisation to cells like the training cells. For data grouped by place, generalising to a new place is a different and, here, much harder task: ensembles are no better than a linear model in two of four areas, and guessing the common class is competitive in a third. Reporting only the random-split score would have hidden this.
+
+\section{What Would Change Our Conclusions (Limitations)}
+\begin{itemize}\setlength\itemsep{0pt}
+\item \textbf{Random-split scores describe gap filling.} Spatial autocorrelation (neighbouring cells being similar) makes scores optimistic for new regions (Section~\ref{sec:spatial}).
+\item \textbf{One split, one seed.} Bootstrap intervals reflect test-set sampling only; differences of a few tenths of a point could change with another split or seed.
+\item \textbf{Small grids.} Each model was tried with 2--4 settings; a larger search could move individual models.
+\item \textbf{Capped boosters trained on less data.} HistGB hit 2,000/2,000 rounds and XGBoost stopped at 1,990/2,000; boosting libraries use 90\% of the training data.
+\item \textbf{Timings.} One machine and one thread budget; AdaBoost and the single tree are single-threaded.
+\item \textbf{Spatial holdout scope.} Four areas with unequal class mixes, six models, settings tuned on the random split; the near-duplicate explanation is untested.
+\item \textbf{Weak linear baseline.} Logistic regression is only a lower bound; the single tree is the meaningful baseline. Per-class intervals are unpaired, so per-class rankings are tentative.
+\item \textbf{Feature credit.} Correlated features share permutation importance, so rankings between them are unreliable.
+\end{itemize}
+
+\section{What Transfers (Generalizability)}
+\textbf{Reusable steps.} Splits that prevent leakage and a test set used once; tuning on validation data; macro-F1 and balanced accuracy for imbalanced classes; permutation importance as a common yardstick across methods; timing under a fixed thread budget; bootstrap intervals including paired differences; a calibration check; and a grouped (spatial or temporal) holdout when the data have structure.
+
+\textbf{Steps that must change.} The 20 engineered terrain and soil features are specific to this data. The split strategy depends on how data are grouped (by place, time or customer): a random split is right for gap filling and wrong for forecasting. Ensemble-size and tree-depth choices (e.g.\ AdaBoost's need for deep trees) must be re-tuned, and class weights should be considered if the imbalance differs (we used none).
+
+\textbf{Examples.} (1) Land-cover mapping from other forests or satellites: validate by holding out whole regions, as here. (2) Tabular classification with geographic or temporal grouping, such as equipment failure by site or demand by week: grouped splits replace random ones, and the gap between random and grouped scores becomes the first number to report.
+
+\section{Conclusion}
+On a random split, tree ensembles raise macro-F1 from 90.75\% (single tree) to 94.9--95.6\%, and AdaBoost, HistGB and LightGBM are practically tied at the top; the choice among them is about cost and calibration (LightGBM for fast, calibrated map filling; forests for speed), not accuracy. But the 97\% describes gap filling. Held-out wilderness areas bring ensemble accuracy down to 37--58\% on average (34--63\% for individual models), and a linear model matches or beats them in two of four areas. A model that fills gaps does not predict a new place, and any claim about a new region needs a grouped evaluation.
+
+\section*{Reproducibility}
+{\emergencystretch=3em Run \texttt{uv sync}, then \texttt{uv run pytest}, \texttt{src.eda}, \texttt{src.train\_and\_evaluate} (hours), \texttt{src.spatial}, \texttt{src.error\_analysis} and \texttt{src.report\_figures}, in that order (each as \texttt{uv run python -m src.<name>}), seed 42; data source and details are in the README.\par}
+
+\section*{Acknowledgements}
+Claude Code (AI assistance) was used to help write the code, to draft and edit this report and to check numbers; the team reviewed the results and text. Other sources are cited. Dataset notice from \texttt{covtype.info}: ``Reuse of this database is unlimited with retention of copyright notice for Jock A. Blackard and Colorado State University.''
+
+\footnotesize\setlength{\bibsep}{0pt}
+\bibliographystyle{plainnat}
+\bibliography{references}
+\end{document}

@@ -56,6 +56,8 @@ src/
   train_and_evaluate.py     main experiment
   analysis.py               feature importance, ensemble-size curves, bootstrap, plots
   spatial.py                leave-one-wilderness-area-out experiment
+  error_analysis.py         per-class F1 and confusions for every model
+  report_figures.py         report and slide figures, drawn from the saved CSVs
   postprocessing.py         metrics, calibration, thresholds, error analysis
 tests/test_pipeline.py      unit tests
 outputs/figures, reports    generated figures and tables
@@ -71,12 +73,14 @@ uv run pytest                              # 1. unit tests (seconds)
 uv run python -m src.eda                   # 2. exploratory analysis (about a minute)
 uv run python -m src.train_and_evaluate    # 3. tuning, evaluation, figures (hours)
 uv run python -m src.spatial               # 4. spatial holdout; needs step 3
+uv run python -m src.error_analysis        # 5. per-class errors, all models; needs step 3 (about 10 minutes)
+uv run python -m src.report_figures        # 6. report/slide figures; needs steps 3-5 (seconds)
 ```
 
 Options:
 
-- `--sample 20000` (steps 3 and 4): quick check on a subsample. Set `COVTYPE_OUTPUT_DIR=/some/folder` as well so real results are not overwritten.
-- `--resume` (step 3): reuse finished models from `outputs/models/`. Do not use it after changing model code or data, and note that timings then come from the earlier run.
+- `--sample 20000` (steps 3 and 4): quick check on a subsample. Results go to `outputs/sample_20000/`, so the full-data results are never overwritten.
+- `--resume` (step 3): reuse finished models from `outputs/models/`. A saved model is refitted automatically when its search grid, the feature columns, `COVTYPE_N_JOBS` or the model/preprocessing code has changed. Timings of reused models come from the earlier run.
 - `COVTYPE_N_JOBS` (default 16): CPU threads given to every model.
 
 ## Experimental design
@@ -86,6 +90,7 @@ Options:
 - Hyperparameters are chosen by **validation macro-F1** from the small grids in `src/models.py`. All trials are saved to `tuning_results.csv`.
 - LightGBM, XGBoost and HistGB early-stop on an internal 10% of the training data. They therefore fit on 90% of it, while the other methods use all of it.
 - Ensemble weights, temperature and class multipliers are fit on validation data. Test data is only used for reporting.
+- The weighted soft vote and the stacking model are scored on validation out-of-fold (5 folds), so the best ensemble is picked on rows its combiner was not fitted on.
 - 95% intervals come from 2,000 bootstrap resamples of the test set.
 
 ### Reading the computation results
@@ -110,7 +115,8 @@ Options:
 | `feature_importances.csv` | native and permutation importance per method |
 | `ensemble_size_curves.csv` | validation scores against number of trees or rounds |
 | `spatial_holdout.csv` | leave-one-area-out results |
-| `per_class_postprocessing.csv`, `top_confusions_*.csv`, `selective_prediction.csv` | error analysis |
+| `per_class_all_models.csv`, `top_confusions_all_models.csv` | per-class F1 (with 95% intervals) and top confusions for every model |
+| `per_class_postprocessing.csv`, `top_confusions_raw/post.csv`, `selective_prediction.csv` | stacked-ensemble error analysis and post-processing |
 | `eda_*` | exploratory analysis |
 
 ## Limitations of the design
@@ -129,4 +135,14 @@ Options:
 - Chen, T. and Guestrin, C. (2016). XGBoost: a scalable tree boosting system. *KDD*.
 - Ke, G. et al. (2017). LightGBM: a highly efficient gradient boosting decision tree. *NeurIPS*.
 - Pedregosa, F. et al. (2011). Scikit-learn: machine learning in Python. *JMLR*, 12, 2825–2830.
-- AI coding assistance (Claude Code) was used for parts of the implementation.
+- AI assistance (Claude Code) was used to help write the code, to draft and edit the report and to check numbers; the team reviewed the results and text.
+
+## Team contributions
+
+| Member | Contribution |
+|---|---|
+| Yanru (Patrick) Chen | TODO: fill in |
+| Gwen Eging | TODO: fill in |
+| Hunter Flechsig | Audited the repository against the project guideline and directed the gap-fixing work (bagging and AdaBoost, validation-set tuning, feature importance, timing, bootstrap intervals, spatial holdout, per-class error analysis for all models); reviewed the slide deck and report for statistical accuracy; presented the results section (performance, computation, ensemble size, feature importance). Implementation used AI assistance (Claude Code). |
+| Bradley Pollock | TODO: fill in |
+| Dominick Trusko | TODO: fill in |
