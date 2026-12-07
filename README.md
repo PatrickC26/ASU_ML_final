@@ -56,6 +56,8 @@ src/
   train_and_evaluate.py     main experiment
   analysis.py               feature importance, ensemble-size curves, bootstrap, plots
   spatial.py                leave-one-wilderness-area-out experiment
+  error_analysis.py         per-class F1 and confusions for every model
+  report_figures.py         report and slide figures, drawn from the saved CSVs
   postprocessing.py         metrics, calibration, thresholds, error analysis
 tests/test_pipeline.py      unit tests
 outputs/figures, reports    generated figures and tables
@@ -71,6 +73,8 @@ uv run pytest                              # 1. unit tests (seconds)
 uv run python -m src.eda                   # 2. exploratory analysis (about a minute)
 uv run python -m src.train_and_evaluate    # 3. tuning, evaluation, figures (hours)
 uv run python -m src.spatial               # 4. spatial holdout; needs step 3
+uv run python -m src.error_analysis        # 5. per-class errors, all models; needs step 3 (about 10 minutes)
+uv run python -m src.report_figures        # 6. report/slide figures; needs steps 3-5 (seconds)
 ```
 
 Options:
@@ -111,7 +115,8 @@ Options:
 | `feature_importances.csv` | native and permutation importance per method |
 | `ensemble_size_curves.csv` | validation scores against number of trees or rounds |
 | `spatial_holdout.csv` | leave-one-area-out results |
-| `per_class_postprocessing.csv`, `top_confusions_*.csv`, `selective_prediction.csv` | error analysis |
+| `per_class_all_models.csv`, `top_confusions_all_models.csv` | per-class F1 (with 95% intervals) and top confusions for every model |
+| `per_class_postprocessing.csv`, `top_confusions_raw/post.csv`, `selective_prediction.csv` | stacked-ensemble error analysis and post-processing |
 | `eda_*` | exploratory analysis |
 
 ## Limitations of the design

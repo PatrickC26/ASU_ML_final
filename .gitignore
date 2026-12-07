@@ -6,3 +6,11 @@ __pycache__/
 outputs/models/
 docs/my_contributions.md
 outputs/sample_*/
+
+# LaTeX build artifacts (the final PDF is copied into docs/ by hand)
+docs/report/*.aux
+docs/report/*.bbl
+docs/report/*.blg
+docs/report/*.log
+docs/report/*.out
+docs/report/*.pdf
