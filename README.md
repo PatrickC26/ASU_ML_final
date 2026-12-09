@@ -135,14 +135,14 @@ Options:
 - Chen, T. and Guestrin, C. (2016). XGBoost: a scalable tree boosting system. *KDD*.
 - Ke, G. et al. (2017). LightGBM: a highly efficient gradient boosting decision tree. *NeurIPS*.
 - Pedregosa, F. et al. (2011). Scikit-learn: machine learning in Python. *JMLR*, 12, 2825–2830.
-- AI assistance (Claude Code) was used to help write the code, to draft and edit the report and to check numbers; the team reviewed the results and text.
+- AI assistance (Claude Code) was used to help write the code, to draft and edit the LaTex report and to check numbers; the team reviewed the results and text.
 
 ## Team contributions
 
 | Member | Contribution |
 |---|---|
 | Yanru (Patrick) Chen | TODO: fill in |
-| Gwen Eging | Interpreted results, validated data. Contributed to the presentation, proofed slides and final report. |
+| Gwen Eging | Interpreted results, and helped validate data on the slides. Contributed to the presentation and proofed slides. Converted the team's LaTeX results into an editable Google Doc, fixed the table and figure formatting, grammer and edited the text for clarity and readability. |
 | Hunter Flechsig | Audited the repository against the project guideline and directed the gap-fixing work (bagging and AdaBoost, validation-set tuning, feature importance, timing, bootstrap intervals, spatial holdout, per-class error analysis for all models); reviewed the slide deck and report for statistical accuracy; presented the results section (performance, computation, ensemble size, feature importance). Implementation used AI assistance (Claude Code). |
-| Bradley Pollock | Interpreted results, validated data. Wrote multiple slides on the presentation, slipped in multiple tree puns, proofed edited slides and final report. |
-| Dominick Trusko | Interpreted results, validated data. Contributed to the presentation and final report. |
+| Bradley Pollock | Interpreted results, validated data. Wrote multiple slides on the presentation, slipped in multiple tree puns, and proofed edited slides. |
+| Dominick Trusko | Interpreted results, validated data. Contributed to the presentation. |
