@@ -141,7 +141,7 @@ Options:
 
 | Member | Contribution |
 |---|---|
-| Yanru (Patrick) Chen | TODO: fill in |
+| Yanru (Patrick) Chen | Create first version of the project, including data analysis and model setup. Contributed to the presentation. |
 | Gwen Eging | Interpreted results, and helped validate data on the slides. Contributed to the presentation and proofed slides. Converted the team's LaTeX results into an editable Google Doc, fixed the table and figure formatting, grammer and edited the text for clarity and readability. |
 | Hunter Flechsig | Audited the repository against the project guideline and directed the gap-fixing work (bagging and AdaBoost, validation-set tuning, feature importance, timing, bootstrap intervals, spatial holdout, per-class error analysis for all models); reviewed the slide deck and report for statistical accuracy; presented the results section (performance, computation, ensemble size, feature importance). Implementation used AI assistance (Claude Code). |
 | Bradley Pollock | Interpreted results, validated data. Wrote multiple slides on the presentation, slipped in multiple tree puns, and proofed edited slides. |
