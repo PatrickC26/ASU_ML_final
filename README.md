@@ -142,7 +142,7 @@ Options:
 | Member | Contribution |
 |---|---|
 | Yanru (Patrick) Chen | TODO: fill in |
-| Gwen Eging | TODO: fill in |
+| Gwen Eging | Interpreted results, validated data. Contributed to the presentation, proofed slides and final report. |
 | Hunter Flechsig | Audited the repository against the project guideline and directed the gap-fixing work (bagging and AdaBoost, validation-set tuning, feature importance, timing, bootstrap intervals, spatial holdout, per-class error analysis for all models); reviewed the slide deck and report for statistical accuracy; presented the results section (performance, computation, ensemble size, feature importance). Implementation used AI assistance (Claude Code). |
-| Bradley Pollock | TODO: fill in |
-| Dominick Trusko | TODO: fill in |
+| Bradley Pollock | Interpreted results, validated data. Wrote multiple slides on the presentation, slipped in multiple tree puns, proofed edited slides and final report. |
+| Dominick Trusko | Interpreted results, validated data. Contributed to the presentation and final report. |
