@@ -2,6 +2,8 @@
 
 RAS 585 Machine Learning and Artificial Intelligence, Final Project, Team 1.
 
+Find up to date github rep on (https://github.com/PatrickC26/ASU_ML_final)
+
 **Task.** Predict the forest cover type (7 classes) of a 30 m × 30 m cell in the Roosevelt National Forest from 54 cartographic features.
 
 **Main investigation.** Compare bagging, random forests, AdaBoost and gradient boosting on predictive performance, computation and feature importance.
